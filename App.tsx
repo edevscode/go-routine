@@ -1,40 +1,30 @@
 import React from 'react';
-import { ScrollView, Text, View } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import HomeScreen from './screens/HomeScreen';
-
-class ErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  { error: Error | null }
-> {
-  state = { error: null };
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-  render() {
-    if (this.state.error) {
-      return (
-        <View style={{ flex: 1, backgroundColor: '#fff', paddingTop: 60, paddingHorizontal: 20 }}>
-          <Text style={{ fontSize: 16, fontWeight: 'bold', color: 'red', marginBottom: 10 }}>
-            Crash details:
-          </Text>
-          <ScrollView>
-            <Text style={{ fontSize: 12, color: '#333' }}>
-              {String(this.state.error)}
-            </Text>
-          </ScrollView>
-        </View>
-      );
-    }
-    return this.props.children;
-  }
-}
+import { StyleSheet, Text, View } from 'react-native';
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <StatusBar style="auto" />
-      <HomeScreen />
-    </ErrorBoundary>
+    <View style={styles.container}>
+      <Text style={styles.title}>Go Routine</Text>
+      <Text style={styles.sub}>App is running!</Text>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F8F9FF',
+  },
+  title: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#1A1A2E',
+  },
+  sub: {
+    fontSize: 16,
+    color: '#6B7280',
+    marginTop: 8,
+  },
+});

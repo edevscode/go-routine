@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "Go Routine",
+    "slug": "go-routine",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F8F9FF"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.goroutine.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F8F9FF"
+      },
+      "package": "com.goroutine.app"
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

@@ -19,6 +19,7 @@ export async function setupNotifications() {
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#6C63FF',
+      sound: 'default',
     });
     await Notifications.setNotificationChannelAsync('routine-alarm', {
       name: 'Routine Alarm',
@@ -26,6 +27,12 @@ export async function setupNotifications() {
       vibrationPattern: [0, 1000, 500, 1000, 500, 1000],
       lightColor: '#EF4444',
       bypassDnd: true,
+      sound: 'default',
+    });
+    await Notifications.setNotificationChannelAsync('routine-confirm', {
+      name: 'Routine Confirmation',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      vibrationPattern: [0, 150],
     });
   }
 }
@@ -44,32 +51,6 @@ export function formatTime(t: RoutineTime): string {
   return `${h}:${m} ${ampm}`;
 }
 
-async function scheduleDaily(
-  time: RoutineTime,
-  title: string,
-  body: string,
-  channelId: string,
-): Promise<string | null> {
-  try {
-    return await Notifications.scheduleNotificationAsync({
-      content: {
-        title,
-        body,
-        sound: true,
-        ...(Platform.OS === 'android' ? { android: { channelId, priority: channelId === 'routine-alarm' ? Notifications.AndroidNotificationPriority.MAX : Notifications.AndroidNotificationPriority.HIGH } } : {}),
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
-        hour: time.hour,
-        minute: time.minute,
-        repeats: true,
-      } as any,
-    });
-  } catch {
-    return null;
-  }
-}
-
 export async function scheduleRoutineNotifications(
   routine: Routine,
 ): Promise<{ startNotifId?: string; endNotifId?: string }> {
@@ -77,23 +58,58 @@ export async function scheduleRoutineNotifications(
   let endNotifId: string | undefined;
 
   if (routine.startTime) {
-    const id = await scheduleDaily(
-      routine.startTime,
-      '⏰ Routine starting now!',
-      routine.text,
-      'routine-start',
-    );
-    if (id) startNotifId = id;
+    try {
+      startNotifId = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: '⏰ Routine starting now!',
+          body: routine.text,
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour: routine.startTime.hour,
+          minute: routine.startTime.minute,
+          channelId: 'routine-start',
+        },
+      });
+    } catch {}
   }
 
   if (routine.endTime) {
-    const id = await scheduleDaily(
-      routine.endTime,
-      '🔔 Routine not completed!',
-      `You haven't finished: ${routine.text}`,
-      'routine-alarm',
-    );
-    if (id) endNotifId = id;
+    try {
+      endNotifId = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: '🔔 Routine not completed!',
+          body: `You haven't finished: ${routine.text}`,
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DAILY,
+          hour: routine.endTime.hour,
+          minute: routine.endTime.minute,
+          channelId: 'routine-alarm',
+        },
+      });
+    } catch {}
+  }
+
+  // Fire a 5-second confirmation so the user knows notifications are working
+  if (routine.startTime || routine.endTime) {
+    const startLabel = routine.startTime ? formatTime(routine.startTime) : null;
+    const endLabel = routine.endTime ? formatTime(routine.endTime) : null;
+    const timeStr = [startLabel, endLabel].filter(Boolean).join(' → ');
+    Notifications.scheduleNotificationAsync({
+      content: {
+        title: '✅ Reminder set!',
+        body: `"${routine.text}" — ${timeStr}`,
+        sound: true,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 5,
+        channelId: 'routine-confirm',
+      },
+    }).catch(() => {});
   }
 
   return { startNotifId, endNotifId };

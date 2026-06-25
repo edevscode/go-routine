@@ -33,7 +33,8 @@ class ErrorBoundary extends React.Component<
 
 export default function App() {
   useEffect(() => {
-    setupNotifications().then(() => requestPermissions());
+    // Request permission first, then set up channels
+    requestPermissions().then(() => setupNotifications());
   }, []);
 
   return (

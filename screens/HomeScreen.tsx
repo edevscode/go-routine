@@ -1,7 +1,7 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
+  Animated,
   FlatList,
-  KeyboardAvoidingView,
   Platform,
   StatusBar,
   StyleSheet,
@@ -24,10 +24,10 @@ import {
 } from '../utils/notifications';
 
 function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good Morning';
-  if (hour < 17) return 'Good Afternoon';
-  return 'Good Evening';
+  const h = new Date().getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
 }
 
 function getFormattedDate(): string {
@@ -44,6 +44,8 @@ export default function HomeScreen() {
   const { colors } = useColorScheme();
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [filter, setFilter] = useState<FilterType>('all');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const fabScale = useRef(new Animated.Value(1)).current;
 
   const addRoutine = useCallback(
     async (text: string, period?: RoutinePeriod, startTime?: RoutineTime, endTime?: RoutineTime) => {
@@ -56,11 +58,9 @@ export default function HomeScreen() {
         startTime,
         endTime,
       };
-
       const { startNotifId, endNotifIds } = await scheduleRoutineNotifications(newRoutine);
       newRoutine.startNotifId = startNotifId;
       newRoutine.endNotifIds = endNotifIds;
-
       setRoutines((prev) => [newRoutine, ...prev]);
     },
     [],
@@ -71,7 +71,6 @@ export default function HomeScreen() {
       prev.map((r) => {
         if (r.id !== id) return r;
         const nowCompleted = !r.completed;
-        // Cancel alarm when completing; re-schedule would need the full routine object
         if (nowCompleted) cancelEndNotifications(r);
         return { ...r, completed: nowCompleted };
       }),
@@ -100,196 +99,233 @@ export default function HomeScreen() {
   });
 
   const completedCount = routines.filter((r) => r.completed).length;
-  const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44;
+  const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44;
+
+  function onFabPress() {
+    Animated.sequence([
+      Animated.timing(fabScale, { toValue: 0.88, duration: 80, useNativeDriver: true }),
+      Animated.spring(fabScale, { toValue: 1, useNativeDriver: true, tension: 300, friction: 8 }),
+    ]).start();
+    setShowAddModal(true);
+  }
 
   return (
-    <View style={[styles.safeArea, { backgroundColor: colors.background, paddingTop: statusBarHeight }]}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-      >
-        <FlatList
-          data={filtered}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          ListHeaderComponent={
-            <>
-              <View style={styles.header}>
-                <View style={styles.headerLeft}>
-                  <Text style={[styles.greeting, { color: colors.textSecondary }]}>
-                    {getGreeting()} 👋
-                  </Text>
-                  <Text style={[styles.title, { color: colors.text }]}>Go Routine</Text>
-                  <Text style={[styles.date, { color: colors.textMuted }]}>
-                    {getFormattedDate()}
-                  </Text>
-                </View>
-                <View style={[styles.avatarBadge, { backgroundColor: colors.primaryLight }]}>
-                  <Ionicons name="sunny" size={22} color={colors.primary} />
-                </View>
-              </View>
-
-              <StatsBar routines={routines} />
-              <AddRoutineInput onAdd={addRoutine} />
-
-              {routines.length > 0 && (
-                <View style={styles.filterRow}>
-                  {(['all', 'active', 'done'] as FilterType[]).map((f) => (
-                    <TouchableOpacity
-                      key={f}
-                      style={[
-                        styles.filterTab,
-                        { backgroundColor: filter === f ? colors.primary : colors.surfaceAlt },
-                      ]}
-                      onPress={() => setFilter(f)}
-                      activeOpacity={0.8}
-                    >
-                      <Text
-                        style={[
-                          styles.filterTabText,
-                          { color: filter === f ? '#fff' : colors.textSecondary },
-                        ]}
-                      >
-                        {f.charAt(0).toUpperCase() + f.slice(1)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-
-                  {completedCount > 0 && (
-                    <TouchableOpacity
-                      style={[styles.clearBtn, { borderColor: colors.danger }]}
-                      onPress={clearCompleted}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons name="trash-outline" size={12} color={colors.danger} />
-                      <Text style={[styles.clearBtnText, { color: colors.danger }]}>
-                        Clear done
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              )}
-
-              {routines.length > 0 && (
-                <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>
-                    {filter === 'all'
-                      ? `${routines.length} routine${routines.length !== 1 ? 's' : ''}`
-                      : filter === 'active'
-                      ? `${filtered.length} active`
-                      : `${filtered.length} completed`}
-                  </Text>
-                </View>
-              )}
-            </>
-          }
-          renderItem={({ item }) => (
-            <RoutineItem routine={item} onToggle={toggleRoutine} onDelete={deleteRoutine} />
-          )}
-          ListEmptyComponent={
-            routines.length === 0 ? (
-              <EmptyState />
-            ) : (
-              <View style={styles.noResults}>
-                <Text style={[styles.noResultsText, { color: colors.textMuted }]}>
-                  {filter === 'active' ? 'No active tasks' : 'No completed tasks yet'}
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusBarH }]}>
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <>
+            {/* Header */}
+            <View style={styles.header}>
+              <View>
+                <Text style={[styles.greeting, { color: colors.textMuted }]}>
+                  {getGreeting()} 👋
                 </Text>
+                <Text style={[styles.appTitle, { color: colors.text }]}>Go Routine</Text>
+                <Text style={[styles.date, { color: colors.textMuted }]}>{getFormattedDate()}</Text>
               </View>
-            )
-          }
-          ListFooterComponent={<View style={styles.footer} />}
-        />
-      </KeyboardAvoidingView>
+              <View style={[styles.avatar, { backgroundColor: colors.primaryLight }]}>
+                <Ionicons name="sparkles" size={22} color={colors.primary} />
+              </View>
+            </View>
+
+            {/* Stats */}
+            <StatsBar routines={routines} />
+
+            {/* Filter tabs + clear */}
+            {routines.length > 0 && (
+              <View style={styles.filterRow}>
+                {(['all', 'active', 'done'] as FilterType[]).map((f) => (
+                  <TouchableOpacity
+                    key={f}
+                    style={[
+                      styles.filterTab,
+                      filter === f
+                        ? { backgroundColor: colors.primary }
+                        : { backgroundColor: colors.surface },
+                    ]}
+                    onPress={() => setFilter(f)}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.filterTabText,
+                        { color: filter === f ? '#fff' : colors.textMuted },
+                      ]}
+                    >
+                      {f.charAt(0).toUpperCase() + f.slice(1)}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+
+                <View style={{ flex: 1 }} />
+
+                {completedCount > 0 && (
+                  <TouchableOpacity
+                    style={[styles.clearBtn, { backgroundColor: colors.dangerLight }]}
+                    onPress={clearCompleted}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="trash-outline" size={13} color={colors.danger} />
+                    <Text style={[styles.clearBtnText, { color: colors.danger }]}>Clear done</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
+            {/* Section count */}
+            {routines.length > 0 && (
+              <Text style={[styles.sectionCount, { color: colors.textMuted }]}>
+                {filter === 'all'
+                  ? `${routines.length} routine${routines.length !== 1 ? 's' : ''}`
+                  : filter === 'active'
+                  ? `${filtered.length} active`
+                  : `${filtered.length} completed`}
+              </Text>
+            )}
+          </>
+        }
+        renderItem={({ item }) => (
+          <RoutineItem routine={item} onToggle={toggleRoutine} onDelete={deleteRoutine} />
+        )}
+        ListEmptyComponent={
+          routines.length === 0 ? (
+            <EmptyState />
+          ) : (
+            <View style={styles.noResults}>
+              <Ionicons name="search-outline" size={28} color={colors.border} />
+              <Text style={[styles.noResultsText, { color: colors.textMuted }]}>
+                {filter === 'active' ? 'No active routines' : 'No completed routines yet'}
+              </Text>
+            </View>
+          )
+        }
+        ListFooterComponent={<View style={{ height: 100 }} />}
+      />
+
+      {/* FAB */}
+      <Animated.View style={[styles.fabWrap, { transform: [{ scale: fabScale }] }]}>
+        <TouchableOpacity
+          style={[styles.fab, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
+          onPress={onFabPress}
+          activeOpacity={1}
+        >
+          <Ionicons name="add" size={28} color="#fff" />
+        </TouchableOpacity>
+      </Animated.View>
+
+      {/* Add Routine Modal */}
+      <AddRoutineInput
+        visible={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        onAdd={addRoutine}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1 },
-  flex: { flex: 1 },
+  root: { flex: 1 },
   listContent: {
     paddingHorizontal: Spacing.md + 4,
     paddingTop: Spacing.lg,
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
     marginBottom: Spacing.lg,
   },
-  headerLeft: { flex: 1 },
   greeting: {
     fontSize: FontSize.sm,
-    fontWeight: '600',
-    letterSpacing: 0.2,
-    marginBottom: 2,
+    fontWeight: '500',
+    marginBottom: 3,
   },
-  title: {
+  appTitle: {
     fontSize: FontSize.xxxl,
     fontWeight: '800',
-    letterSpacing: -1,
-    lineHeight: 38,
+    letterSpacing: -1.2,
+    lineHeight: 40,
   },
   date: {
     fontSize: FontSize.sm,
     fontWeight: '400',
     marginTop: 4,
   },
-  avatarBadge: {
-    width: 48,
-    height: 48,
+  avatar: {
+    width: 46,
+    height: 46,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
   },
   filterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm - 2,
+    gap: Spacing.xs,
     marginBottom: Spacing.md,
-    flexWrap: 'wrap',
   },
   filterTab: {
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs + 2,
+    paddingHorizontal: Spacing.md - 2,
+    paddingVertical: Spacing.xs + 3,
     borderRadius: Radius.full,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
   },
   filterTabText: {
     fontSize: FontSize.sm,
     fontWeight: '600',
+    letterSpacing: 0.1,
   },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.sm + 2,
-    paddingVertical: Spacing.xs + 2,
-    borderRadius: Radius.full,
-    borderWidth: 1.5,
     gap: 4,
-    marginLeft: 'auto',
+    paddingHorizontal: Spacing.sm + 2,
+    paddingVertical: Spacing.xs + 3,
+    borderRadius: Radius.full,
   },
   clearBtnText: {
     fontSize: FontSize.xs,
     fontWeight: '600',
   },
-  sectionHeader: { marginBottom: Spacing.sm },
-  sectionTitle: {
+  sectionCount: {
     fontSize: FontSize.xs,
     fontWeight: '600',
     textTransform: 'uppercase',
     letterSpacing: 0.8,
+    marginBottom: Spacing.sm,
   },
   noResults: {
     alignItems: 'center',
+    gap: Spacing.sm,
     paddingTop: Spacing.xxl,
   },
   noResultsText: {
     fontSize: FontSize.base,
     fontWeight: '500',
   },
-  footer: { height: Spacing.xxl },
+  fabWrap: {
+    position: 'absolute',
+    bottom: 32,
+    right: 24,
+  },
+  fab: {
+    width: 58,
+    height: 58,
+    borderRadius: Radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    elevation: 10,
+  },
 });

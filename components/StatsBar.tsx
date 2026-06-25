@@ -1,6 +1,5 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useEffect, useRef } from 'react';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Routine } from '../types/routine';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -11,102 +10,104 @@ interface Props {
 
 export default function StatsBar({ routines }: Props) {
   const { colors } = useColorScheme();
+  const progressAnim = useRef(new Animated.Value(0)).current;
+
   const total = routines.length;
   const done = routines.filter((r) => r.completed).length;
   const progress = total === 0 ? 0 : done / total;
+  const allDone = total > 0 && done === total;
+
+  useEffect(() => {
+    Animated.spring(progressAnim, {
+      toValue: progress,
+      useNativeDriver: false,
+      tension: 60,
+      friction: 10,
+    }).start();
+  }, [progress]);
 
   if (total === 0) return null;
 
+  const barColor = allDone ? colors.success : colors.primary;
+
   return (
-    <View style={[styles.container, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <View style={styles.row}>
-        <View style={styles.statItem}>
-          <Ionicons name="list-outline" size={16} color={colors.primary} />
-          <Text style={[styles.statValue, { color: colors.text }]}>{total}</Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>total</Text>
+    <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.shadow }]}>
+      <View style={styles.topRow}>
+        <View>
+          <Text style={[styles.fraction, { color: colors.text }]}>
+            {done}
+            <Text style={[styles.fractionTotal, { color: colors.textMuted }]}>/{total}</Text>
+          </Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>
+            {allDone ? 'All done — great work! 🎉' : `routine${done !== 1 ? 's' : ''} complete`}
+          </Text>
         </View>
-
-        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-        <View style={styles.statItem}>
-          <Ionicons name="checkmark-circle-outline" size={16} color={colors.success} />
-          <Text style={[styles.statValue, { color: colors.text }]}>{done}</Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>done</Text>
-        </View>
-
-        <View style={[styles.divider, { backgroundColor: colors.border }]} />
-
-        <View style={styles.statItem}>
-          <Ionicons name="time-outline" size={16} color={colors.accent} />
-          <Text style={[styles.statValue, { color: colors.text }]}>{total - done}</Text>
-          <Text style={[styles.statLabel, { color: colors.textSecondary }]}>left</Text>
-        </View>
+        <Text style={[styles.pct, { color: allDone ? colors.success : colors.primary }]}>
+          {Math.round(progress * 100)}%
+        </Text>
       </View>
 
-      <View style={[styles.progressTrack, { backgroundColor: colors.surfaceAlt }]}>
-        <View
+      {/* Progress track */}
+      <View style={[styles.track, { backgroundColor: colors.surfaceAlt }]}>
+        <Animated.View
           style={[
-            styles.progressFill,
+            styles.fill,
             {
-              width: `${progress * 100}%`,
-              backgroundColor: progress === 1 ? colors.success : colors.primary,
+              backgroundColor: barColor,
+              width: progressAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: ['0%', '100%'],
+              }),
             },
           ]}
         />
       </View>
-      <Text style={[styles.progressText, { color: colors.textSecondary }]}>
-        {progress === 1
-          ? '🎉 All done! Great work!'
-          : `${Math.round(progress * 100)}% complete`}
-      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  card: {
     borderRadius: Radius.lg,
-    borderWidth: 1.5,
     padding: Spacing.md,
     marginBottom: Spacing.md,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  row: {
+  topRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: Spacing.md,
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    marginBottom: Spacing.sm + 2,
   },
-  statItem: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.xs,
+  fraction: {
+    fontSize: FontSize.xl,
+    fontWeight: '800',
+    letterSpacing: -0.5,
   },
-  statValue: {
+  fractionTotal: {
     fontSize: FontSize.md,
-    fontWeight: '700',
-  },
-  statLabel: {
-    fontSize: FontSize.xs,
     fontWeight: '500',
   },
-  divider: {
-    width: 1,
-    height: 20,
+  label: {
+    fontSize: FontSize.sm,
+    fontWeight: '500',
+    marginTop: 1,
   },
-  progressTrack: {
-    height: 6,
+  pct: {
+    fontSize: FontSize.lg,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  track: {
+    height: 7,
     borderRadius: Radius.full,
     overflow: 'hidden',
-    marginBottom: Spacing.xs,
   },
-  progressFill: {
+  fill: {
     height: '100%',
     borderRadius: Radius.full,
-  },
-  progressText: {
-    fontSize: FontSize.xs,
-    fontWeight: '500',
-    textAlign: 'center',
   },
 });

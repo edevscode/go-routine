@@ -21,58 +21,80 @@ interface Props {
 export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
   const { colors } = useColorScheme();
   const scaleAnim = useRef(new Animated.Value(1)).current;
-  const deleteAnim = useRef(new Animated.Value(1)).current;
+  const opacityAnim = useRef(new Animated.Value(1)).current;
+  const checkScale = useRef(new Animated.Value(routine.completed ? 1 : 0)).current;
 
   const period = PERIODS.find((p) => p.key === routine.period);
-  const hasTime = routine.startTime || routine.endTime;
+  const hasTime = routine.startTime && routine.endTime;
 
   function handleToggle() {
+    const willComplete = !routine.completed;
     Animated.sequence([
-      Animated.timing(scaleAnim, { toValue: 0.96, duration: 80, useNativeDriver: true }),
-      Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, tension: 300, friction: 10 }),
+      Animated.timing(scaleAnim, { toValue: 0.97, duration: 60, useNativeDriver: true }),
+      Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, tension: 260, friction: 9 }),
     ]).start();
+    Animated.spring(checkScale, {
+      toValue: willComplete ? 1 : 0,
+      useNativeDriver: true,
+      tension: 280,
+      friction: 8,
+    }).start();
+    Animated.timing(opacityAnim, {
+      toValue: willComplete ? 0.55 : 1,
+      duration: 200,
+      useNativeDriver: true,
+    }).start();
     onToggle(routine.id);
   }
 
   function handleDelete() {
-    Animated.timing(deleteAnim, { toValue: 0, duration: 200, useNativeDriver: true }).start(
-      () => onDelete(routine.id)
-    );
+    Animated.parallel([
+      Animated.timing(scaleAnim, { toValue: 0.92, duration: 150, useNativeDriver: true }),
+      Animated.timing(opacityAnim, { toValue: 0, duration: 200, useNativeDriver: true }),
+    ]).start(() => onDelete(routine.id));
   }
+
+  const accentColor = period?.color ?? colors.primary;
 
   return (
     <Animated.View
       style={[
-        styles.container,
+        styles.card,
         {
           backgroundColor: colors.surface,
-          borderColor: routine.completed ? colors.successLight : colors.border,
           transform: [{ scale: scaleAnim }],
-          opacity: deleteAnim,
+          opacity: opacityAnim,
+          shadowColor: colors.shadow,
         },
       ]}
     >
+      {/* Left accent bar */}
+      <View style={[styles.accentBar, { backgroundColor: routine.completed ? colors.border : accentColor }]} />
+
       {/* Checkbox */}
       <TouchableOpacity
-        style={styles.checkboxArea}
+        style={styles.checkArea}
         onPress={handleToggle}
         activeOpacity={0.7}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
       >
         <View
           style={[
             styles.checkbox,
-            routine.completed
-              ? { backgroundColor: colors.success, borderColor: colors.success }
-              : { backgroundColor: 'transparent', borderColor: colors.border },
+            {
+              borderColor: routine.completed ? accentColor : colors.border,
+              backgroundColor: routine.completed ? accentColor : 'transparent',
+            },
           ]}
         >
-          {routine.completed && <Ionicons name="checkmark" size={14} color="#fff" />}
+          <Animated.View style={{ transform: [{ scale: checkScale }] }}>
+            <Ionicons name="checkmark" size={13} color="#fff" />
+          </Animated.View>
         </View>
       </TouchableOpacity>
 
-      {/* Text + badges */}
-      <TouchableOpacity style={styles.textArea} onPress={handleToggle} activeOpacity={0.8}>
+      {/* Content */}
+      <TouchableOpacity style={styles.content} onPress={handleToggle} activeOpacity={0.8}>
         <Text
           style={[
             styles.taskText,
@@ -86,29 +108,25 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
           {routine.text}
         </Text>
 
-        <View style={styles.badgeRow}>
-          {/* Period badge */}
+        <View style={styles.metaRow}>
+          {/* Period */}
           {period && (
-            <View style={[styles.badge, { backgroundColor: period.bg }]}>
-              <Ionicons name={period.icon as any} size={11} color={period.color} />
-              <Text style={[styles.badgeText, { color: period.color }]}>{period.label}</Text>
+            <View style={[styles.tag, { backgroundColor: period.bg }]}>
+              <Ionicons name={period.icon as any} size={10} color={period.color} />
+              <Text style={[styles.tagText, { color: period.color }]}>{period.label}</Text>
             </View>
           )}
-
-          {/* Time range badge */}
+          {/* Time range */}
           {hasTime && (
-            <View style={[styles.badge, { backgroundColor: colors.primaryLight }]}>
-              <Ionicons name="time-outline" size={11} color={colors.primary} />
-              <Text style={[styles.badgeText, { color: colors.primary }]}>
-                {routine.startTime ? formatTime(routine.startTime) : '—'}
-                {' → '}
-                {routine.endTime ? formatTime(routine.endTime) : '—'}
+            <View style={[styles.tag, { backgroundColor: colors.surfaceAlt }]}>
+              <Ionicons name="time-outline" size={10} color={colors.textMuted} />
+              <Text style={[styles.tagText, { color: colors.textMuted }]}>
+                {formatTime(routine.startTime!)} – {formatTime(routine.endTime!)}
               </Text>
-              {/* Bell = alarm active; bell-off = completed (alarm cancelled) */}
               <Ionicons
                 name={routine.completed ? 'notifications-off-outline' : 'notifications-outline'}
-                size={11}
-                color={routine.completed ? colors.textMuted : colors.primary}
+                size={10}
+                color={routine.completed ? colors.border : colors.primary}
               />
             </View>
           )}
@@ -117,74 +135,78 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
 
       {/* Delete */}
       <TouchableOpacity
-        style={[styles.deleteBtn, { backgroundColor: colors.dangerLight }]}
+        style={styles.deleteBtn}
         onPress={handleDelete}
-        activeOpacity={0.7}
+        activeOpacity={0.65}
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       >
-        <Ionicons name="trash-outline" size={16} color={colors.danger} />
+        <Ionicons name="trash-outline" size={15} color={colors.textMuted} />
       </TouchableOpacity>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  card: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: Radius.lg,
-    borderWidth: 1.5,
-    paddingVertical: Spacing.md,
-    paddingHorizontal: Spacing.md,
     marginBottom: Spacing.sm + 2,
-    shadowColor: '#6C63FF',
+    overflow: 'hidden',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    elevation: 3,
   },
-  checkboxArea: { marginRight: Spacing.sm + 2 },
+  accentBar: {
+    width: 4,
+    alignSelf: 'stretch',
+  },
+  checkArea: {
+    paddingLeft: Spacing.md,
+    paddingRight: Spacing.sm,
+    paddingVertical: Spacing.md,
+  },
   checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: Radius.sm,
-    borderWidth: 2,
+    width: 22,
+    height: 22,
+    borderRadius: Radius.xs + 1,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  textArea: {
+  content: {
     flex: 1,
-    marginRight: Spacing.sm,
+    paddingVertical: Spacing.md,
+    paddingRight: Spacing.sm,
     gap: Spacing.xs,
   },
   taskText: {
     fontSize: FontSize.base,
     fontWeight: '500',
-    lineHeight: 22,
+    lineHeight: 21,
+    letterSpacing: -0.1,
   },
-  badgeRow: {
+  metaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.xs,
   },
-  badge: {
+  tag: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    paddingHorizontal: Spacing.sm,
+    gap: 3,
+    paddingHorizontal: Spacing.sm - 1,
     paddingVertical: 3,
     borderRadius: Radius.full,
-    gap: 4,
   },
-  badgeText: {
-    fontSize: FontSize.xs,
+  tagText: {
+    fontSize: FontSize.xs - 1,
     fontWeight: '600',
+    letterSpacing: 0.1,
   },
   deleteBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: Radius.sm + 2,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.md,
   },
 });

@@ -1,19 +1,25 @@
 export type RoutinePeriod = 'morning' | 'afternoon' | 'evening' | 'night';
 
+export interface RoutineTime {
+  hour: number;   // 0–23
+  minute: number; // 0–59
+}
+
 export interface PeriodConfig {
   key: RoutinePeriod;
   label: string;
   icon: string;
-  time: string;
   color: string;
   bg: string;
+  defaultStart: RoutineTime;
+  defaultEnd: RoutineTime;
 }
 
 export const PERIODS: PeriodConfig[] = [
-  { key: 'morning',   label: 'Morning',   icon: 'sunny-outline',         time: '6–12am',  color: '#F59E0B', bg: '#FEF3C7' },
-  { key: 'afternoon', label: 'Afternoon', icon: 'partly-sunny-outline',  time: '12–6pm',  color: '#10B981', bg: '#D1FAE5' },
-  { key: 'evening',   label: 'Evening',   icon: 'moon-outline',          time: '6–10pm',  color: '#8B5CF6', bg: '#EDE9FE' },
-  { key: 'night',     label: 'Night',     icon: 'cloudy-night-outline',  time: '10pm–6am',color: '#3B82F6', bg: '#DBEAFE' },
+  { key: 'morning',   label: 'Morning',   icon: 'sunny-outline',        color: '#F59E0B', bg: '#FEF3C7', defaultStart: { hour: 6,  minute: 0 }, defaultEnd: { hour: 12, minute: 0 } },
+  { key: 'afternoon', label: 'Afternoon', icon: 'partly-sunny-outline', color: '#10B981', bg: '#D1FAE5', defaultStart: { hour: 12, minute: 0 }, defaultEnd: { hour: 18, minute: 0 } },
+  { key: 'evening',   label: 'Evening',   icon: 'moon-outline',         color: '#8B5CF6', bg: '#EDE9FE', defaultStart: { hour: 18, minute: 0 }, defaultEnd: { hour: 22, minute: 0 } },
+  { key: 'night',     label: 'Night',     icon: 'cloudy-night-outline', color: '#3B82F6', bg: '#DBEAFE', defaultStart: { hour: 22, minute: 0 }, defaultEnd: { hour: 6,  minute: 0 } },
 ];
 
 export interface Routine {
@@ -22,4 +28,8 @@ export interface Routine {
   completed: boolean;
   createdAt: Date;
   period?: RoutinePeriod;
+  startTime?: RoutineTime;
+  endTime?: RoutineTime;
+  startNotifId?: string;
+  endNotifId?: string;
 }

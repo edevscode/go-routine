@@ -16,7 +16,12 @@ import RoutineItem from '../components/RoutineItem';
 import StatsBar from '../components/StatsBar';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
-import { Routine, type RoutinePeriod } from '../types/routine';
+import { type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
+import {
+  cancelEndNotification,
+  cancelRoutineNotifications,
+  scheduleRoutineNotifications,
+} from '../utils/notifications';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -40,31 +45,52 @@ export default function HomeScreen() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [filter, setFilter] = useState<FilterType>('all');
 
-  const addRoutine = useCallback((text: string, period?: RoutinePeriod) => {
-    setRoutines((prev) => [
-      {
+  const addRoutine = useCallback(
+    async (text: string, period?: RoutinePeriod, startTime?: RoutineTime, endTime?: RoutineTime) => {
+      const newRoutine: Routine = {
         id: Date.now().toString(),
         text,
         completed: false,
         createdAt: new Date(),
         period,
-      },
-      ...prev,
-    ]);
-  }, []);
+        startTime,
+        endTime,
+      };
+
+      const { startNotifId, endNotifId } = await scheduleRoutineNotifications(newRoutine);
+      newRoutine.startNotifId = startNotifId;
+      newRoutine.endNotifId = endNotifId;
+
+      setRoutines((prev) => [newRoutine, ...prev]);
+    },
+    [],
+  );
 
   const toggleRoutine = useCallback((id: string) => {
     setRoutines((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r))
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const nowCompleted = !r.completed;
+        // Cancel alarm when completing; re-schedule would need the full routine object
+        if (nowCompleted) cancelEndNotification(r);
+        return { ...r, completed: nowCompleted };
+      }),
     );
   }, []);
 
   const deleteRoutine = useCallback((id: string) => {
-    setRoutines((prev) => prev.filter((r) => r.id !== id));
+    setRoutines((prev) => {
+      const target = prev.find((r) => r.id === id);
+      if (target) cancelRoutineNotifications(target);
+      return prev.filter((r) => r.id !== id);
+    });
   }, []);
 
   const clearCompleted = useCallback(() => {
-    setRoutines((prev) => prev.filter((r) => !r.completed));
+    setRoutines((prev) => {
+      prev.filter((r) => r.completed).forEach(cancelRoutineNotifications);
+      return prev.filter((r) => !r.completed);
+    });
   }, []);
 
   const filtered = routines.filter((r) => {
@@ -74,7 +100,6 @@ export default function HomeScreen() {
   });
 
   const completedCount = routines.filter((r) => r.completed).length;
-
   const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44;
 
   return (
@@ -162,11 +187,7 @@ export default function HomeScreen() {
             </>
           }
           renderItem={({ item }) => (
-            <RoutineItem
-              routine={item}
-              onToggle={toggleRoutine}
-              onDelete={deleteRoutine}
-            />
+            <RoutineItem routine={item} onToggle={toggleRoutine} onDelete={deleteRoutine} />
           )}
           ListEmptyComponent={
             routines.length === 0 ? (

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import HomeScreen from './screens/HomeScreen';
+import { requestPermissions, setupNotifications } from './utils/notifications';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -31,6 +32,10 @@ class ErrorBoundary extends React.Component<
 }
 
 export default function App() {
+  useEffect(() => {
+    setupNotifications().then(() => requestPermissions());
+  }, []);
+
   return (
     <ErrorBoundary>
       <StatusBar style="auto" />

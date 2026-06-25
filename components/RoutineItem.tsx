@@ -7,9 +7,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { PERIODS, Routine } from '../types/routine';
+import { PERIODS, type Routine } from '../types/routine';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
+import { formatTime } from '../utils/notifications';
 
 interface Props {
   routine: Routine;
@@ -23,6 +24,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
   const deleteAnim = useRef(new Animated.Value(1)).current;
 
   const period = PERIODS.find((p) => p.key === routine.period);
+  const hasTime = routine.startTime || routine.endTime;
 
   function handleToggle() {
     Animated.sequence([
@@ -50,7 +52,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
         },
       ]}
     >
-      {/* Left: checkbox */}
+      {/* Checkbox */}
       <TouchableOpacity
         style={styles.checkboxArea}
         onPress={handleToggle}
@@ -69,7 +71,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
         </View>
       </TouchableOpacity>
 
-      {/* Middle: text + period badge */}
+      {/* Text + badges */}
       <TouchableOpacity style={styles.textArea} onPress={handleToggle} activeOpacity={0.8}>
         <Text
           style={[
@@ -84,17 +86,36 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
           {routine.text}
         </Text>
 
-        {period && (
-          <View style={[styles.periodBadge, { backgroundColor: period.bg }]}>
-            <Ionicons name={period.icon as any} size={11} color={period.color} />
-            <Text style={[styles.periodBadgeText, { color: period.color }]}>
-              {period.label} · {period.time}
-            </Text>
-          </View>
-        )}
+        <View style={styles.badgeRow}>
+          {/* Period badge */}
+          {period && (
+            <View style={[styles.badge, { backgroundColor: period.bg }]}>
+              <Ionicons name={period.icon as any} size={11} color={period.color} />
+              <Text style={[styles.badgeText, { color: period.color }]}>{period.label}</Text>
+            </View>
+          )}
+
+          {/* Time range badge */}
+          {hasTime && (
+            <View style={[styles.badge, { backgroundColor: colors.primaryLight }]}>
+              <Ionicons name="time-outline" size={11} color={colors.primary} />
+              <Text style={[styles.badgeText, { color: colors.primary }]}>
+                {routine.startTime ? formatTime(routine.startTime) : '—'}
+                {' → '}
+                {routine.endTime ? formatTime(routine.endTime) : '—'}
+              </Text>
+              {/* Bell = alarm active; bell-off = completed (alarm cancelled) */}
+              <Ionicons
+                name={routine.completed ? 'notifications-off-outline' : 'notifications-outline'}
+                size={11}
+                color={routine.completed ? colors.textMuted : colors.primary}
+              />
+            </View>
+          )}
+        </View>
       </TouchableOpacity>
 
-      {/* Right: delete */}
+      {/* Delete */}
       <TouchableOpacity
         style={[styles.deleteBtn, { backgroundColor: colors.dangerLight }]}
         onPress={handleDelete}
@@ -122,9 +143,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 2,
   },
-  checkboxArea: {
-    marginRight: Spacing.sm + 2,
-  },
+  checkboxArea: { marginRight: Spacing.sm + 2 },
   checkbox: {
     width: 24,
     height: 24,
@@ -143,7 +162,12 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     lineHeight: 22,
   },
-  periodBadge: {
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.xs,
+  },
+  badge: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
@@ -152,7 +176,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
     gap: 4,
   },
-  periodBadgeText: {
+  badgeText: {
     fontSize: FontSize.xs,
     fontWeight: '600',
   },

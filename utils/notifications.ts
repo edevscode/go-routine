@@ -14,16 +14,24 @@ export async function setupNotifications() {
   });
 
   if (Platform.OS === 'android') {
+    // Delete stale channels so Android picks up new vibration settings
+    // (Android ignores property changes on existing channels)
+    for (const id of ['routine-start', 'routine-alarm', 'routine-confirm']) {
+      await Notifications.deleteNotificationChannelAsync(id).catch(() => {});
+    }
+
     await Notifications.setNotificationChannelAsync('routine-start', {
       name: 'Routine Start',
       importance: Notifications.AndroidImportance.HIGH,
+      enableVibrate: true,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#6C63FF',
       sound: 'default',
     });
     await Notifications.setNotificationChannelAsync('routine-alarm', {
-      name: 'Routine Alarm',
+      name: 'Routine Alarm — Incomplete',
       importance: Notifications.AndroidImportance.MAX,
+      enableVibrate: true,
       vibrationPattern: [0, 1000, 500, 1000, 500, 1000],
       lightColor: '#EF4444',
       bypassDnd: true,
@@ -32,6 +40,7 @@ export async function setupNotifications() {
     await Notifications.setNotificationChannelAsync('routine-confirm', {
       name: 'Routine Confirmation',
       importance: Notifications.AndroidImportance.DEFAULT,
+      enableVibrate: true,
       vibrationPattern: [0, 150],
     });
   }

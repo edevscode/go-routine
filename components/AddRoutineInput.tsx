@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,11 +16,10 @@ import {
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from '../hooks/useColorScheme';
+import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { PERIODS, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import { formatTime } from '../utils/notifications';
-
-const SHEET_H = 380;
 
 interface Props {
   visible: boolean;
@@ -48,7 +48,11 @@ function derivePeriod(t: RoutineTime): RoutinePeriod {
 
 export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
   const { colors } = useColorScheme();
-  const slideY = useRef(new Animated.Value(SHEET_H)).current;
+  const { height: screenH, s } = useScale();
+
+  // Sheet height = 52% of screen, min 300, max 420
+  const sheetH = Math.max(300, Math.min(420, screenH * 0.52));
+  const slideY = useRef(new Animated.Value(sheetH)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
   const [text, setText] = useState('');
@@ -58,13 +62,14 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
 
   useEffect(() => {
     if (visible) {
+      slideY.setValue(sheetH);
       Animated.parallel([
         Animated.spring(slideY, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
         Animated.timing(backdropOpacity, { toValue: 1, duration: 220, useNativeDriver: true }),
       ]).start(() => inputRef.current?.focus());
     } else {
       Animated.parallel([
-        Animated.timing(slideY, { toValue: SHEET_H, duration: 260, useNativeDriver: true }),
+        Animated.timing(slideY, { toValue: sheetH, duration: 260, useNativeDriver: true }),
         Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
       ]).start();
     }
@@ -96,7 +101,6 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={handleClose}>
-      {/* Backdrop */}
       <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
       </Animated.View>
@@ -109,72 +113,94 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
         <Animated.View
           style={[
             styles.sheet,
-            { backgroundColor: colors.surface, transform: [{ translateY: slideY }] },
+            {
+              backgroundColor: colors.surface,
+              transform: [{ translateY: slideY }],
+              maxHeight: sheetH,
+            },
           ]}
         >
           {/* Handle */}
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
 
-          {/* Title + close */}
-          <View style={styles.titleRow}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>New Routine</Text>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingHorizontal: s(Spacing.md + 4) },
+            ]}
+          >
+            {/* Title + close */}
+            <View style={styles.titleRow}>
+              <Text style={[styles.sheetTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
+                New Routine
+              </Text>
+              <TouchableOpacity
+                onPress={handleClose}
+                style={[styles.closeBtn, { backgroundColor: colors.surfaceAlt, width: s(30), height: s(30) }]}
+              >
+                <Ionicons name="close" size={s(16)} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Routine name */}
+            <View style={[styles.inputWrap, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+              <TextInput
+                ref={inputRef}
+                style={[styles.input, { color: colors.text, fontSize: s(FontSize.md) }]}
+                placeholder="What's your routine?"
+                placeholderTextColor={colors.textMuted}
+                value={text}
+                onChangeText={setText}
+                onSubmitEditing={handleAdd}
+                returnKeyType="done"
+                maxLength={100}
+              />
+            </View>
+
+            {/* Alarm time */}
+            <Text style={[styles.sectionLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+              ALARM TIME
+            </Text>
             <TouchableOpacity
-              onPress={handleClose}
-              style={[styles.closeBtn, { backgroundColor: colors.surfaceAlt }]}
+              style={[styles.alarmRow, { backgroundColor: colors.primaryLight }]}
+              onPress={() => setShowPicker(true)}
+              activeOpacity={0.75}
             >
-              <Ionicons name="close" size={17} color={colors.textMuted} />
+              <View style={[styles.alarmIcon, { backgroundColor: colors.primary, width: s(38), height: s(38), borderRadius: s(Radius.md) }]}>
+                <Ionicons name="alarm-outline" size={s(18)} color="#fff" />
+              </View>
+              <View style={styles.alarmTextCol}>
+                <Text style={[styles.alarmLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+                  Rings daily at
+                </Text>
+                <Text style={[styles.alarmValue, { color: colors.primary, fontSize: s(FontSize.lg) }]}>
+                  {formatTime(alarmTime)}
+                </Text>
+              </View>
+              <View style={[styles.periodPill, { backgroundColor: p.bg }]}>
+                <Ionicons name={p.icon as any} size={s(12)} color={p.color} />
+                <Text style={[styles.periodPillText, { color: p.color, fontSize: s(FontSize.xs) }]}>
+                  {p.label}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={s(15)} color={colors.textMuted} />
             </TouchableOpacity>
-          </View>
 
-          {/* Routine name */}
-          <View style={[styles.inputWrap, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
-            <TextInput
-              ref={inputRef}
-              style={[styles.input, { color: colors.text }]}
-              placeholder="What's your routine?"
-              placeholderTextColor={colors.textMuted}
-              value={text}
-              onChangeText={setText}
-              onSubmitEditing={handleAdd}
-              returnKeyType="done"
-              maxLength={100}
-            />
-          </View>
+            {/* Add button */}
+            <TouchableOpacity
+              style={[styles.addBtn, { backgroundColor: canAdd ? colors.primary : colors.border, borderRadius: s(Radius.lg) }]}
+              onPress={handleAdd}
+              disabled={!canAdd}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="add-circle-outline" size={s(20)} color="#fff" />
+              <Text style={[styles.addBtnText, { fontSize: s(FontSize.base) }]}>Add Routine</Text>
+            </TouchableOpacity>
 
-          {/* Alarm time */}
-          <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>ALARM TIME</Text>
-          <TouchableOpacity
-            style={[styles.alarmRow, { backgroundColor: colors.primaryLight }]}
-            onPress={() => setShowPicker(true)}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.alarmIcon, { backgroundColor: colors.primary }]}>
-              <Ionicons name="alarm-outline" size={18} color="#fff" />
-            </View>
-            <View style={styles.alarmTextCol}>
-              <Text style={[styles.alarmLabel, { color: colors.textMuted }]}>Rings daily at</Text>
-              <Text style={[styles.alarmValue, { color: colors.primary }]}>{formatTime(alarmTime)}</Text>
-            </View>
-            {/* Period badge */}
-            <View style={[styles.periodPill, { backgroundColor: p.bg }]}>
-              <Ionicons name={p.icon as any} size={12} color={p.color} />
-              <Text style={[styles.periodPillText, { color: p.color }]}>{p.label}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
-
-          {/* Add button */}
-          <TouchableOpacity
-            style={[styles.addBtn, { backgroundColor: canAdd ? colors.primary : colors.border }]}
-            onPress={handleAdd}
-            disabled={!canAdd}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="add-circle-outline" size={20} color="#fff" />
-            <Text style={styles.addBtnText}>Add Routine</Text>
-          </TouchableOpacity>
-
-          <View style={{ height: Platform.OS === 'ios' ? 24 : 12 }} />
+            <View style={{ height: Platform.OS === 'ios' ? 24 : 12 }} />
+          </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>
 
@@ -203,7 +229,6 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: Radius.xl,
     borderTopRightRadius: Radius.xl,
-    paddingHorizontal: Spacing.md + 4,
     paddingTop: Spacing.sm,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -8 },
@@ -218,20 +243,17 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: Spacing.md,
   },
+  scrollContent: {
+    paddingBottom: Spacing.sm,
+  },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: Spacing.md + 4,
+    marginBottom: Spacing.md,
   },
-  sheetTitle: {
-    fontSize: FontSize.xl,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-  },
+  sheetTitle: { fontWeight: '700', letterSpacing: -0.5 },
   closeBtn: {
-    width: 30,
-    height: 30,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -241,14 +263,10 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm + 4,
-    marginBottom: Spacing.md + 4,
+    marginBottom: Spacing.md,
   },
-  input: {
-    fontSize: FontSize.md,
-    fontWeight: '400',
-  },
+  input: { fontWeight: '400' },
   sectionLabel: {
-    fontSize: FontSize.xs,
     fontWeight: '700',
     letterSpacing: 1,
     marginBottom: Spacing.sm,
@@ -261,26 +279,10 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     marginBottom: Spacing.lg,
   },
-  alarmIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: Radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  alarmIcon: { alignItems: 'center', justifyContent: 'center' },
   alarmTextCol: { flex: 1 },
-  alarmLabel: {
-    fontSize: FontSize.xs,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-  },
-  alarmValue: {
-    fontSize: FontSize.lg,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-    marginTop: 1,
-  },
+  alarmLabel: { fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
+  alarmValue: { fontWeight: '800', letterSpacing: -0.3, marginTop: 1 },
   periodPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -289,22 +291,13 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs + 1,
     borderRadius: Radius.full,
   },
-  periodPillText: {
-    fontSize: FontSize.xs,
-    fontWeight: '700',
-  },
+  periodPillText: { fontWeight: '700' },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.sm,
     paddingVertical: Spacing.md,
-    borderRadius: Radius.lg,
   },
-  addBtnText: {
-    color: '#FFFFFF',
-    fontSize: FontSize.base,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
+  addBtnText: { color: '#FFFFFF', fontWeight: '700', letterSpacing: 0.2 },
 });

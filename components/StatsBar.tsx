@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { Routine } from '../types/routine';
 import { useColorScheme } from '../hooks/useColorScheme';
+import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
 
 export default function StatsBar({ routines }: Props) {
   const { colors } = useColorScheme();
+  const { s } = useScale();
   const progressAnim = useRef(new Animated.Value(0)).current;
 
   const total = routines.length;
@@ -31,23 +33,22 @@ export default function StatsBar({ routines }: Props) {
   const barColor = allDone ? colors.success : colors.primary;
 
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.shadow }]}>
-      <View style={styles.topRow}>
+    <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.shadow, padding: s(Spacing.md), marginBottom: s(Spacing.md) }]}>
+      <View style={[styles.topRow, { marginBottom: s(Spacing.sm + 2) }]}>
         <View>
-          <Text style={[styles.fraction, { color: colors.text }]}>
+          <Text style={[styles.fraction, { color: colors.text, fontSize: s(FontSize.xl) }]}>
             {done}
-            <Text style={[styles.fractionTotal, { color: colors.textMuted }]}>/{total}</Text>
+            <Text style={[styles.fractionTotal, { color: colors.textMuted, fontSize: s(FontSize.md) }]}>/{total}</Text>
           </Text>
-          <Text style={[styles.label, { color: colors.textSecondary }]}>
+          <Text style={[styles.label, { color: colors.textSecondary, fontSize: s(FontSize.sm) }]}>
             {allDone ? 'All done — great work! 🎉' : `routine${done !== 1 ? 's' : ''} complete`}
           </Text>
         </View>
-        <Text style={[styles.pct, { color: allDone ? colors.success : colors.primary }]}>
+        <Text style={[styles.pct, { color: allDone ? colors.success : colors.primary, fontSize: s(FontSize.lg) }]}>
           {Math.round(progress * 100)}%
         </Text>
       </View>
 
-      {/* Progress track */}
       <View style={[styles.track, { backgroundColor: colors.surfaceAlt }]}>
         <Animated.View
           style={[
@@ -69,8 +70,6 @@ export default function StatsBar({ routines }: Props) {
 const styles = StyleSheet.create({
   card: {
     borderRadius: Radius.lg,
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 8,
@@ -80,34 +79,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
-    marginBottom: Spacing.sm + 2,
   },
-  fraction: {
-    fontSize: FontSize.xl,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  fractionTotal: {
-    fontSize: FontSize.md,
-    fontWeight: '500',
-  },
-  label: {
-    fontSize: FontSize.sm,
-    fontWeight: '500',
-    marginTop: 1,
-  },
-  pct: {
-    fontSize: FontSize.lg,
-    fontWeight: '800',
-    letterSpacing: -0.5,
-  },
-  track: {
-    height: 7,
-    borderRadius: Radius.full,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: Radius.full,
-  },
+  fraction: { fontWeight: '800', letterSpacing: -0.5 },
+  fractionTotal: { fontWeight: '500' },
+  label: { fontWeight: '500', marginTop: 1 },
+  pct: { fontWeight: '800', letterSpacing: -0.5 },
+  track: { height: 7, borderRadius: Radius.full, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: Radius.full },
 });

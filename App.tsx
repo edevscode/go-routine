@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import HomeScreen from './screens/HomeScreen';
 import { requestPermissions, setupNotifications } from './utils/notifications';
 
@@ -38,9 +39,11 @@ export default function App() {
   }, []);
 
   return (
-    <ErrorBoundary>
-      <StatusBar style="auto" />
-      <HomeScreen />
-    </ErrorBoundary>
+    <SafeAreaProvider>
+      <ErrorBoundary>
+        <StatusBar style="auto" />
+        <HomeScreen />
+      </ErrorBoundary>
+    </SafeAreaProvider>
   );
 }

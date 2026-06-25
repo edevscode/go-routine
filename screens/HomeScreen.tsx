@@ -14,6 +14,7 @@ import AddRoutineInput from '../components/AddRoutineInput';
 import EmptyState from '../components/EmptyState';
 import RoutineItem from '../components/RoutineItem';
 import StatsBar from '../components/StatsBar';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -43,6 +44,7 @@ type FilterType = 'all' | 'active' | 'done';
 export default function HomeScreen() {
   const { colors } = useColorScheme();
   const { s, isSmall } = useScale();
+  const insets = useSafeAreaInsets();
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [filter, setFilter] = useState<FilterType>('all');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -208,11 +210,11 @@ export default function HomeScreen() {
             </View>
           )
         }
-        ListFooterComponent={<View style={{ height: 96 }} />}
+        ListFooterComponent={<View style={{ height: insets.bottom + 96 }} />}
       />
 
       {/* FAB */}
-      <Animated.View style={[styles.fabWrap, { transform: [{ scale: fabScale }] }]}>
+      <Animated.View style={[styles.fabWrap, { bottom: insets.bottom + 20, transform: [{ scale: fabScale }] }]}>
         <TouchableOpacity
           style={[
             styles.fab,
@@ -278,7 +280,7 @@ const styles = StyleSheet.create({
   },
   noResults: { alignItems: 'center', gap: Spacing.sm, paddingTop: Spacing.xxl },
   noResultsText: { fontWeight: '500' },
-  fabWrap: { position: 'absolute', bottom: 28, right: 20 },
+  fabWrap: { position: 'absolute', right: 20 },
   fab: {
     alignItems: 'center',
     justifyContent: 'center',

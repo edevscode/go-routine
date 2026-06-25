@@ -17,7 +17,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#F8F9FF"
+        "backgroundColor": "#FFFFFF"
       },
       "package": "com.goroutine.app",
       "permissions": [
@@ -44,7 +44,7 @@
         "expo-notifications",
         {
           "icon": "./assets/icon.png",
-          "color": "#6C63FF"
+          "color": "#5E5CE6"
         }
       ]
     ]

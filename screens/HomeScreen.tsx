@@ -18,7 +18,7 @@ import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import {
-  cancelEndNotification,
+  cancelEndNotifications,
   cancelRoutineNotifications,
   scheduleRoutineNotifications,
 } from '../utils/notifications';
@@ -57,9 +57,9 @@ export default function HomeScreen() {
         endTime,
       };
 
-      const { startNotifId, endNotifId } = await scheduleRoutineNotifications(newRoutine);
+      const { startNotifId, endNotifIds } = await scheduleRoutineNotifications(newRoutine);
       newRoutine.startNotifId = startNotifId;
-      newRoutine.endNotifId = endNotifId;
+      newRoutine.endNotifIds = endNotifIds;
 
       setRoutines((prev) => [newRoutine, ...prev]);
     },
@@ -72,7 +72,7 @@ export default function HomeScreen() {
         if (r.id !== id) return r;
         const nowCompleted = !r.completed;
         // Cancel alarm when completing; re-schedule would need the full routine object
-        if (nowCompleted) cancelEndNotification(r);
+        if (nowCompleted) cancelEndNotifications(r);
         return { ...r, completed: nowCompleted };
       }),
     );

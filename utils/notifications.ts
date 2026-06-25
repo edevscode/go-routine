@@ -14,8 +14,6 @@ export async function setupNotifications() {
   });
 
   if (Platform.OS === 'android') {
-    // Delete stale channels so Android picks up new vibration settings
-    // (Android ignores property changes on existing channels)
     for (const id of ['routine-start', 'routine-alarm', 'routine-confirm']) {
       await Notifications.deleteNotificationChannelAsync(id).catch(() => {});
     }
@@ -27,16 +25,28 @@ export async function setupNotifications() {
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#6C63FF',
       sound: 'default',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     });
+
     await Notifications.setNotificationChannelAsync('routine-alarm', {
       name: 'Routine Alarm — Incomplete',
       importance: Notifications.AndroidImportance.MAX,
       enableVibrate: true,
-      vibrationPattern: [0, 1000, 500, 1000, 500, 1000],
+      vibrationPattern: [0, 800, 400, 800, 400, 800, 400, 800],
       lightColor: '#EF4444',
       bypassDnd: true,
       sound: 'default',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      audioAttributes: {
+        usage: Notifications.AndroidAudioUsage.ALARM,
+        contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+        flags: {
+          enforceAudibility: true,
+          requestHardwareAudioVideoSynchronization: false,
+        },
+      },
     });
+
     await Notifications.setNotificationChannelAsync('routine-confirm', {
       name: 'Routine Confirmation',
       importance: Notifications.AndroidImportance.DEFAULT,
@@ -60,11 +70,16 @@ export function formatTime(t: RoutineTime): string {
   return `${h}:${m} ${ampm}`;
 }
 
+function offsetTime(t: RoutineTime, minutes: number): RoutineTime {
+  const total = t.hour * 60 + t.minute + minutes;
+  return { hour: Math.floor(total / 60) % 24, minute: total % 60 };
+}
+
 export async function scheduleRoutineNotifications(
   routine: Routine,
-): Promise<{ startNotifId?: string; endNotifId?: string }> {
+): Promise<{ startNotifId?: string; endNotifIds?: string[] }> {
   let startNotifId: string | undefined;
-  let endNotifId: string | undefined;
+  const endNotifIds: string[] = [];
 
   if (routine.startTime) {
     try {
@@ -84,25 +99,32 @@ export async function scheduleRoutineNotifications(
     } catch {}
   }
 
+  // Schedule 5 daily end alarms 1 minute apart so it keeps ringing
   if (routine.endTime) {
-    try {
-      endNotifId = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: '🔔 Routine not completed!',
-          body: `You haven't finished: ${routine.text}`,
-          sound: true,
-        },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DAILY,
-          hour: routine.endTime.hour,
-          minute: routine.endTime.minute,
-          channelId: 'routine-alarm',
-        },
-      });
-    } catch {}
+    for (let i = 0; i < 5; i++) {
+      try {
+        const t = offsetTime(routine.endTime, i);
+        const id = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: i === 0 ? '🔔 Routine not completed!' : '🚨 Still not done!',
+            body: i === 0
+              ? `Time's up: ${routine.text}`
+              : `Reminder ${i + 1}/5: ${routine.text}`,
+            sound: true,
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DAILY,
+            hour: t.hour,
+            minute: t.minute,
+            channelId: 'routine-alarm',
+          },
+        });
+        endNotifIds.push(id);
+      } catch {}
+    }
   }
 
-  // Fire a 5-second confirmation so the user knows notifications are working
+  // 5-second confirmation so the user knows it's set up
   if (routine.startTime || routine.endTime) {
     const startLabel = routine.startTime ? formatTime(routine.startTime) : null;
     const endLabel = routine.endTime ? formatTime(routine.endTime) : null;
@@ -121,20 +143,20 @@ export async function scheduleRoutineNotifications(
     }).catch(() => {});
   }
 
-  return { startNotifId, endNotifId };
+  return { startNotifId, endNotifIds: endNotifIds.length > 0 ? endNotifIds : undefined };
 }
 
 export async function cancelRoutineNotifications(routine: Routine) {
   if (routine.startNotifId) {
     await Notifications.cancelScheduledNotificationAsync(routine.startNotifId).catch(() => {});
   }
-  if (routine.endNotifId) {
-    await Notifications.cancelScheduledNotificationAsync(routine.endNotifId).catch(() => {});
+  for (const id of routine.endNotifIds ?? []) {
+    await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
   }
 }
 
-export async function cancelEndNotification(routine: Routine) {
-  if (routine.endNotifId) {
-    await Notifications.cancelScheduledNotificationAsync(routine.endNotifId).catch(() => {});
+export async function cancelEndNotifications(routine: Routine) {
+  for (const id of routine.endNotifIds ?? []) {
+    await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
   }
 }

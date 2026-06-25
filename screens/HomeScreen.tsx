@@ -3,7 +3,7 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -16,7 +16,7 @@ import RoutineItem from '../components/RoutineItem';
 import StatsBar from '../components/StatsBar';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
-import { Routine } from '../types/routine';
+import { Routine, type RoutinePeriod } from '../types/routine';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -40,13 +40,14 @@ export default function HomeScreen() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [filter, setFilter] = useState<FilterType>('all');
 
-  const addRoutine = useCallback((text: string) => {
+  const addRoutine = useCallback((text: string, period?: RoutinePeriod) => {
     setRoutines((prev) => [
       {
         id: Date.now().toString(),
         text,
         completed: false,
         createdAt: new Date(),
+        period,
       },
       ...prev,
     ]);
@@ -74,8 +75,10 @@ export default function HomeScreen() {
 
   const completedCount = routines.filter((r) => r.completed).length;
 
+  const statusBarHeight = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44;
+
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <View style={[styles.safeArea, { backgroundColor: colors.background, paddingTop: statusBarHeight }]}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -89,7 +92,6 @@ export default function HomeScreen() {
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <>
-              {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerLeft}>
                   <Text style={[styles.greeting, { color: colors.textSecondary }]}>
@@ -180,7 +182,7 @@ export default function HomeScreen() {
           ListFooterComponent={<View style={styles.footer} />}
         />
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 

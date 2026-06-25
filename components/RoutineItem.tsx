@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Routine } from '../types/routine';
+import { PERIODS, Routine } from '../types/routine';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 
@@ -22,29 +22,20 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const deleteAnim = useRef(new Animated.Value(1)).current;
 
+  const period = PERIODS.find((p) => p.key === routine.period);
+
   function handleToggle() {
     Animated.sequence([
-      Animated.timing(scaleAnim, {
-        toValue: 0.96,
-        duration: 80,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        useNativeDriver: true,
-        tension: 300,
-        friction: 10,
-      }),
+      Animated.timing(scaleAnim, { toValue: 0.96, duration: 80, useNativeDriver: true }),
+      Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, tension: 300, friction: 10 }),
     ]).start();
     onToggle(routine.id);
   }
 
   function handleDelete() {
-    Animated.timing(deleteAnim, {
-      toValue: 0,
-      duration: 200,
-      useNativeDriver: true,
-    }).start(() => onDelete(routine.id));
+    Animated.timing(deleteAnim, { toValue: 0, duration: 200, useNativeDriver: true }).start(
+      () => onDelete(routine.id)
+    );
   }
 
   return (
@@ -59,6 +50,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
         },
       ]}
     >
+      {/* Left: checkbox */}
       <TouchableOpacity
         style={styles.checkboxArea}
         onPress={handleToggle}
@@ -73,12 +65,11 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
               : { backgroundColor: 'transparent', borderColor: colors.border },
           ]}
         >
-          {routine.completed && (
-            <Ionicons name="checkmark" size={14} color="#fff" />
-          )}
+          {routine.completed && <Ionicons name="checkmark" size={14} color="#fff" />}
         </View>
       </TouchableOpacity>
 
+      {/* Middle: text + period badge */}
       <TouchableOpacity style={styles.textArea} onPress={handleToggle} activeOpacity={0.8}>
         <Text
           style={[
@@ -92,8 +83,18 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
         >
           {routine.text}
         </Text>
+
+        {period && (
+          <View style={[styles.periodBadge, { backgroundColor: period.bg }]}>
+            <Ionicons name={period.icon as any} size={11} color={period.color} />
+            <Text style={[styles.periodBadgeText, { color: period.color }]}>
+              {period.label} · {period.time}
+            </Text>
+          </View>
+        )}
       </TouchableOpacity>
 
+      {/* Right: delete */}
       <TouchableOpacity
         style={[styles.deleteBtn, { backgroundColor: colors.dangerLight }]}
         onPress={handleDelete}
@@ -135,11 +136,25 @@ const styles = StyleSheet.create({
   textArea: {
     flex: 1,
     marginRight: Spacing.sm,
+    gap: Spacing.xs,
   },
   taskText: {
     fontSize: FontSize.base,
     fontWeight: '500',
     lineHeight: 22,
+  },
+  periodBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+    gap: 4,
+  },
+  periodBadgeText: {
+    fontSize: FontSize.xs,
+    fontWeight: '600',
   },
   deleteBtn: {
     width: 34,

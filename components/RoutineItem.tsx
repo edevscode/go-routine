@@ -25,7 +25,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
   const checkScale = useRef(new Animated.Value(routine.completed ? 1 : 0)).current;
 
   const period = PERIODS.find((p) => p.key === routine.period);
-  const hasTime = routine.startTime && routine.endTime;
+  const hasTime = !!routine.startTime;
 
   function handleToggle() {
     const willComplete = !routine.completed;
@@ -121,7 +121,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
             <View style={[styles.tag, { backgroundColor: colors.surfaceAlt }]}>
               <Ionicons name="time-outline" size={10} color={colors.textMuted} />
               <Text style={[styles.tagText, { color: colors.textMuted }]}>
-                {formatTime(routine.startTime!)} – {formatTime(routine.endTime!)}
+                {formatTime(routine.startTime!)}
               </Text>
               <Ionicons
                 name={routine.completed ? 'notifications-off-outline' : 'notifications-outline'}

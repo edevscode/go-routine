@@ -18,7 +18,6 @@ import { useColorScheme } from '../hooks/useColorScheme';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import {
-  cancelEndNotifications,
   cancelRoutineNotifications,
   scheduleRoutineNotifications,
 } from '../utils/notifications';
@@ -48,7 +47,7 @@ export default function HomeScreen() {
   const fabScale = useRef(new Animated.Value(1)).current;
 
   const addRoutine = useCallback(
-    async (text: string, period?: RoutinePeriod, startTime?: RoutineTime, endTime?: RoutineTime) => {
+    async (text: string, period?: RoutinePeriod, startTime?: RoutineTime) => {
       const newRoutine: Routine = {
         id: Date.now().toString(),
         text,
@@ -56,11 +55,9 @@ export default function HomeScreen() {
         createdAt: new Date(),
         period,
         startTime,
-        endTime,
       };
-      const { startNotifId, endNotifIds } = await scheduleRoutineNotifications(newRoutine);
+      const { startNotifId } = await scheduleRoutineNotifications(newRoutine);
       newRoutine.startNotifId = startNotifId;
-      newRoutine.endNotifIds = endNotifIds;
       setRoutines((prev) => [newRoutine, ...prev]);
     },
     [],
@@ -68,12 +65,7 @@ export default function HomeScreen() {
 
   const toggleRoutine = useCallback((id: string) => {
     setRoutines((prev) =>
-      prev.map((r) => {
-        if (r.id !== id) return r;
-        const nowCompleted = !r.completed;
-        if (nowCompleted) cancelEndNotifications(r);
-        return { ...r, completed: nowCompleted };
-      }),
+      prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r)),
     );
   }, []);
 
@@ -119,7 +111,6 @@ export default function HomeScreen() {
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <>
-            {/* Header */}
             <View style={styles.header}>
               <View>
                 <Text style={[styles.greeting, { color: colors.textMuted }]}>
@@ -133,10 +124,8 @@ export default function HomeScreen() {
               </View>
             </View>
 
-            {/* Stats */}
             <StatsBar routines={routines} />
 
-            {/* Filter tabs + clear */}
             {routines.length > 0 && (
               <View style={styles.filterRow}>
                 {(['all', 'active', 'done'] as FilterType[]).map((f) => (
@@ -177,7 +166,6 @@ export default function HomeScreen() {
               </View>
             )}
 
-            {/* Section count */}
             {routines.length > 0 && (
               <Text style={[styles.sectionCount, { color: colors.textMuted }]}>
                 {filter === 'all'
@@ -218,7 +206,6 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </Animated.View>
 
-      {/* Add Routine Modal */}
       <AddRoutineInput
         visible={showAddModal}
         onClose={() => setShowAddModal(false)}

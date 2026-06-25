@@ -29,7 +29,5 @@ export interface Routine {
   createdAt: Date;
   period?: RoutinePeriod;
   startTime?: RoutineTime;
-  endTime?: RoutineTime;
   startNotifId?: string;
-  endNotifIds?: string[]; // 5 daily alarms, 1 min apart — rings till dismissed
 }

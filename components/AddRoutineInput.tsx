@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
-  Dimensions,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -20,21 +19,16 @@ import { FontSize, Radius, Spacing } from '../constants/theme';
 import { PERIODS, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import { formatTime } from '../utils/notifications';
 
-const { height: SCREEN_H } = Dimensions.get('window');
-const SHEET_H = 420;
+const SHEET_H = 380;
 
 interface Props {
   visible: boolean;
   onClose: () => void;
-  onAdd: (text: string, period?: RoutinePeriod, startTime?: RoutineTime, endTime?: RoutineTime) => void;
+  onAdd: (text: string, period?: RoutinePeriod, startTime?: RoutineTime) => void;
 }
 
 function roundToNextHour(): RoutineTime {
-  const h = new Date().getHours() + 1;
-  return { hour: h % 24, minute: 0 };
-}
-function addHour(t: RoutineTime): RoutineTime {
-  return { hour: (t.hour + 1) % 24, minute: t.minute };
+  return { hour: (new Date().getHours() + 1) % 24, minute: 0 };
 }
 function toDate(t: RoutineTime): Date {
   const d = new Date();
@@ -57,11 +51,9 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
   const slideY = useRef(new Animated.Value(SHEET_H)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
-  const def = roundToNextHour();
   const [text, setText] = useState('');
-  const [startTime, setStartTime] = useState<RoutineTime>(def);
-  const [endTime, setEndTime] = useState<RoutineTime>(addHour(def));
-  const [showPicker, setShowPicker] = useState<'start' | 'end' | null>(null);
+  const [alarmTime, setAlarmTime] = useState<RoutineTime>(roundToNextHour());
+  const [showPicker, setShowPicker] = useState(false);
   const inputRef = useRef<TextInput>(null);
 
   useEffect(() => {
@@ -72,8 +64,8 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
       ]).start(() => inputRef.current?.focus());
     } else {
       Animated.parallel([
-        Animated.timing(slideY, { toValue: SHEET_H, duration: 280, useNativeDriver: true }),
-        Animated.timing(backdropOpacity, { toValue: 0, duration: 220, useNativeDriver: true }),
+        Animated.timing(slideY, { toValue: SHEET_H, duration: 260, useNativeDriver: true }),
+        Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
       ]).start();
     }
   }, [visible]);
@@ -81,11 +73,9 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
   function handleAdd() {
     const trimmed = text.trim();
     if (!trimmed) return;
-    onAdd(trimmed, derivePeriod(startTime), startTime, endTime);
+    onAdd(trimmed, derivePeriod(alarmTime), alarmTime);
     setText('');
-    const next = roundToNextHour();
-    setStartTime(next);
-    setEndTime(addHour(next));
+    setAlarmTime(roundToNextHour());
     Keyboard.dismiss();
     onClose();
   }
@@ -96,19 +86,13 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
   }
 
   function onTimeChange(_: any, date?: Date) {
-    setShowPicker(null);
-    if (!date) return;
-    if (showPicker === 'start') {
-      const t = fromDate(date);
-      setStartTime(t);
-      setEndTime(addHour(t));
-    } else {
-      setEndTime(fromDate(date));
-    }
+    setShowPicker(false);
+    if (date) setAlarmTime(fromDate(date));
   }
 
-  const period = derivePeriod(startTime);
+  const period = derivePeriod(alarmTime);
   const p = PERIODS.find((x) => x.key === period)!;
+  const canAdd = text.trim().length > 0;
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={handleClose}>
@@ -117,7 +101,6 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
       </Animated.View>
 
-      {/* Bottom sheet */}
       <KeyboardAvoidingView
         style={styles.kvWrapper}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -132,15 +115,18 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
           {/* Handle */}
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
 
-          {/* Title row */}
+          {/* Title + close */}
           <View style={styles.titleRow}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>New Routine</Text>
-            <TouchableOpacity onPress={handleClose} style={[styles.closeBtn, { backgroundColor: colors.surfaceAlt }]}>
-              <Ionicons name="close" size={18} color={colors.textMuted} />
+            <TouchableOpacity
+              onPress={handleClose}
+              style={[styles.closeBtn, { backgroundColor: colors.surfaceAlt }]}
+            >
+              <Ionicons name="close" size={17} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
 
-          {/* Text input */}
+          {/* Routine name */}
           <View style={[styles.inputWrap, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
             <TextInput
               ref={inputRef}
@@ -155,65 +141,46 @@ export default function AddRoutineInput({ visible, onClose, onAdd }: Props) {
             />
           </View>
 
-          {/* Time row */}
-          <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>SET TIME</Text>
-          <View style={styles.timeRow}>
-            <TouchableOpacity
-              style={[styles.timeBtn, { backgroundColor: colors.primaryLight }]}
-              onPress={() => setShowPicker('start')}
-              activeOpacity={0.75}
-            >
-              <View style={[styles.timeBtnDot, { backgroundColor: colors.primary }]} />
-              <View>
-                <Text style={[styles.timeBtnLabel, { color: colors.textMuted }]}>Starts</Text>
-                <Text style={[styles.timeBtnValue, { color: colors.primary }]}>{formatTime(startTime)}</Text>
-              </View>
-            </TouchableOpacity>
-
-            <View style={[styles.timeSep, { backgroundColor: colors.border }]} />
-
-            <TouchableOpacity
-              style={[styles.timeBtn, { backgroundColor: colors.dangerLight }]}
-              onPress={() => setShowPicker('end')}
-              activeOpacity={0.75}
-            >
-              <View style={[styles.timeBtnDot, { backgroundColor: colors.danger }]} />
-              <View>
-                <Text style={[styles.timeBtnLabel, { color: colors.textMuted }]}>Alarm</Text>
-                <Text style={[styles.timeBtnValue, { color: colors.danger }]}>{formatTime(endTime)}</Text>
-              </View>
-            </TouchableOpacity>
-
-            {/* Period indicator */}
+          {/* Alarm time */}
+          <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>ALARM TIME</Text>
+          <TouchableOpacity
+            style={[styles.alarmRow, { backgroundColor: colors.primaryLight }]}
+            onPress={() => setShowPicker(true)}
+            activeOpacity={0.75}
+          >
+            <View style={[styles.alarmIcon, { backgroundColor: colors.primary }]}>
+              <Ionicons name="alarm-outline" size={18} color="#fff" />
+            </View>
+            <View style={styles.alarmTextCol}>
+              <Text style={[styles.alarmLabel, { color: colors.textMuted }]}>Rings daily at</Text>
+              <Text style={[styles.alarmValue, { color: colors.primary }]}>{formatTime(alarmTime)}</Text>
+            </View>
+            {/* Period badge */}
             <View style={[styles.periodPill, { backgroundColor: p.bg }]}>
-              <Ionicons name={p.icon as any} size={14} color={p.color} />
+              <Ionicons name={p.icon as any} size={12} color={p.color} />
               <Text style={[styles.periodPillText, { color: p.color }]}>{p.label}</Text>
             </View>
-          </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+          </TouchableOpacity>
 
           {/* Add button */}
           <TouchableOpacity
-            style={[
-              styles.addBtn,
-              { backgroundColor: text.trim() ? colors.primary : colors.border },
-            ]}
+            style={[styles.addBtn, { backgroundColor: canAdd ? colors.primary : colors.border }]}
             onPress={handleAdd}
-            disabled={!text.trim()}
+            disabled={!canAdd}
             activeOpacity={0.85}
           >
             <Ionicons name="add-circle-outline" size={20} color="#fff" />
             <Text style={styles.addBtnText}>Add Routine</Text>
           </TouchableOpacity>
 
-          {/* Bottom safe area padding */}
           <View style={{ height: Platform.OS === 'ios' ? 24 : 12 }} />
         </Animated.View>
       </KeyboardAvoidingView>
 
-      {/* Native time picker */}
       {showPicker && (
         <DateTimePicker
-          value={toDate(showPicker === 'start' ? startTime : endTime)}
+          value={toDate(alarmTime)}
           mode="time"
           is24Hour={false}
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
@@ -286,40 +253,33 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     marginBottom: Spacing.sm,
   },
-  timeRow: {
+  alarmRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
     marginBottom: Spacing.lg,
   },
-  timeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    paddingHorizontal: Spacing.sm + 2,
-    paddingVertical: Spacing.sm + 2,
+  alarmIcon: {
+    width: 38,
+    height: 38,
     borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  timeBtnDot: {
-    width: 8,
-    height: 8,
-    borderRadius: Radius.full,
-  },
-  timeBtnLabel: {
+  alarmTextCol: { flex: 1 },
+  alarmLabel: {
     fontSize: FontSize.xs,
     fontWeight: '600',
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
-  timeBtnValue: {
-    fontSize: FontSize.base,
-    fontWeight: '700',
+  alarmValue: {
+    fontSize: FontSize.lg,
+    fontWeight: '800',
+    letterSpacing: -0.3,
     marginTop: 1,
-  },
-  timeSep: {
-    width: 1,
-    height: 32,
   },
   periodPill: {
     flexDirection: 'row',

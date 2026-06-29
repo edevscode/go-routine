@@ -1,20 +1,23 @@
 import React, { useCallback, useRef, useState } from 'react';
 import {
   Animated,
-  FlatList,
   Platform,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import AddRoutineInput from '../components/AddRoutineInput';
-import EmptyState from '../components/EmptyState';
-import RoutineItem from '../components/RoutineItem';
-import StatsBar from '../components/StatsBar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AddRoutineInput from '../components/AddRoutineInput';
+import BottomNav from '../components/BottomNav';
+import CircularProgress from '../components/CircularProgress';
+import HabitCard from '../components/HabitCard';
+import QuoteCard from '../components/QuoteCard';
+import RoutineItem from '../components/RoutineItem';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -24,214 +27,231 @@ import {
   scheduleRoutineNotifications,
 } from '../utils/notifications';
 
+const AVATAR = require('../assets/icon.png');
+
 function getGreeting(): string {
   const h = new Date().getHours();
-  if (h < 12) return 'Good morning';
-  if (h < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (h < 12) return 'Good Morning';
+  if (h < 17) return 'Good Afternoon';
+  return 'Good Evening';
 }
 
 function getFormattedDate(): string {
-  return new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
+  return new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 }
-
-type FilterType = 'all' | 'active' | 'done';
 
 export default function HomeScreen() {
   const { colors } = useColorScheme();
-  const { s, isSmall } = useScale();
+  const { s } = useScale();
   const insets = useSafeAreaInsets();
   const [routines, setRoutines] = useState<Routine[]>([]);
-  const [filter, setFilter] = useState<FilterType>('all');
   const [showAddModal, setShowAddModal] = useState(false);
   const fabScale = useRef(new Animated.Value(1)).current;
 
+  // ─── routines helpers ───────────────────────────────────────────────────────
+
   const addRoutine = useCallback(
     async (text: string, period?: RoutinePeriod, startTime?: RoutineTime) => {
-      const newRoutine: Routine = {
-        id: Date.now().toString(),
-        text,
-        completed: false,
-        createdAt: new Date(),
-        period,
-        startTime,
-      };
-      const { startNotifId } = await scheduleRoutineNotifications(newRoutine);
-      newRoutine.startNotifId = startNotifId;
-      setRoutines((prev) => [newRoutine, ...prev]);
+      const r: Routine = { id: Date.now().toString(), text, completed: false, createdAt: new Date(), period, startTime };
+      const { startNotifId } = await scheduleRoutineNotifications(r);
+      r.startNotifId = startNotifId;
+      setRoutines((prev) => [r, ...prev]);
     },
     [],
   );
 
   const toggleRoutine = useCallback((id: string) => {
-    setRoutines((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r)),
-    );
+    setRoutines((prev) => prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r)));
   }, []);
 
   const deleteRoutine = useCallback((id: string) => {
     setRoutines((prev) => {
-      const target = prev.find((r) => r.id === id);
-      if (target) cancelRoutineNotifications(target);
+      const t = prev.find((r) => r.id === id);
+      if (t) cancelRoutineNotifications(t);
       return prev.filter((r) => r.id !== id);
     });
   }, []);
 
-  const clearCompleted = useCallback(() => {
-    setRoutines((prev) => {
-      prev.filter((r) => r.completed).forEach(cancelRoutineNotifications);
-      return prev.filter((r) => !r.completed);
-    });
-  }, []);
-
-  const filtered = routines.filter((r) => {
-    if (filter === 'active') return !r.completed;
-    if (filter === 'done') return r.completed;
-    return true;
-  });
+  // ─── gamification ───────────────────────────────────────────────────────────
 
   const completedCount = routines.filter((r) => r.completed).length;
-  const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 44;
+  const totalCount = routines.length;
+  const dailyProgress = totalCount === 0 ? 0 : completedCount / totalCount;
+  const totalXP = completedCount * 50;
+  const level = Math.floor(totalXP / 300) + 1;
+  const xpInLevel = totalXP % 300;
+  const xpProgress = xpInLevel / 300;
+  const displayXP = totalXP;
+  const streak = completedCount; // simple streak = total completions
+
+  // ─── FAB ────────────────────────────────────────────────────────────────────
 
   function onFabPress() {
     Animated.sequence([
-      Animated.timing(fabScale, { toValue: 0.88, duration: 80, useNativeDriver: true }),
+      Animated.timing(fabScale, { toValue: 0.85, duration: 80, useNativeDriver: true }),
       Animated.spring(fabScale, { toValue: 1, useNativeDriver: true, tension: 300, friction: 8 }),
     ]).start();
     setShowAddModal(true);
   }
 
-  const hPad = s(Spacing.md + 4);
+  const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const BOTTOM_NAV_H = 60 + Math.max(insets.bottom, 8);
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusBarH }]}>
-      <FlatList
-        data={filtered}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: hPad, paddingTop: s(Spacing.lg) }}
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <ScrollView
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          <>
-            {/* Header */}
-            <View style={[styles.header, { marginBottom: s(Spacing.lg) }]}>
-              <View style={styles.headerLeft}>
-                <Text style={[styles.greeting, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-                  {getGreeting()} 👋
-                </Text>
-                <Text style={[styles.appTitle, { color: colors.text, fontSize: s(FontSize.xxxl) }]}>
-                  Go Routine
-                </Text>
-                <Text style={[styles.date, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-                  {getFormattedDate()}
+        contentContainerStyle={{ paddingBottom: BOTTOM_NAV_H + 80 }}
+      >
+        <View style={{ height: statusBarH + insets.top }} />
+
+        {/* ── Header ─────────────────────────────────────────── */}
+        <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
+          <View style={styles.headerLeft}>
+            <Image source={AVATAR} style={[styles.avatar, { width: s(36), height: s(36), borderRadius: s(18) }]} />
+            <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
+          </View>
+          <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+            <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={{ paddingHorizontal: s(Spacing.md + 4) }}>
+
+          {/* ── Greeting ───────────────────────────────────────── */}
+          <View style={[styles.greetRow, { marginBottom: s(Spacing.lg) }]}>
+            <View style={styles.greetLeft}>
+              <Text style={[styles.greeting, { color: colors.text, fontSize: s(FontSize.xxl) }]}>
+                {getGreeting()}, there 👋
+              </Text>
+              <Text style={[styles.date, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
+                {getFormattedDate()}
+              </Text>
+            </View>
+            {streak > 0 && (
+              <View style={[styles.streakBadge, { backgroundColor: colors.primaryLight }]}>
+                <Text style={styles.streakEmoji}>🔥</Text>
+                <Text style={[styles.streakText, { color: colors.primary, fontSize: s(FontSize.xs) }]}>
+                  {streak} {streak === 1 ? 'DAY' : 'DAYS'}
                 </Text>
               </View>
-              <View style={[
-                styles.avatar,
-                { backgroundColor: colors.primaryLight, width: s(44), height: s(44), borderRadius: s(22) },
-              ]}>
-                <Ionicons name="sparkles" size={s(20)} color={colors.primary} />
+            )}
+          </View>
+
+          {/* ── Progress Card ──────────────────────────────────── */}
+          <View style={[styles.card, { backgroundColor: colors.surface, marginBottom: s(Spacing.md) }]}>
+            {/* Ring */}
+            <View style={styles.ringWrap}>
+              <CircularProgress
+                size={s(150)}
+                strokeWidth={s(13)}
+                progress={dailyProgress}
+                color={colors.primary}
+                bgColor={colors.border}
+              />
+              <View style={styles.ringCenter}>
+                <Text style={[styles.ringPct, { color: colors.primary, fontSize: s(FontSize.xxl) }]}>
+                  {Math.round(dailyProgress * 100)}%
+                </Text>
+                <Text style={[styles.ringLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>DAILY</Text>
               </View>
             </View>
 
-            {/* Stats */}
-            <StatsBar routines={routines} />
+            {/* Level / XP row */}
+            <View style={styles.xpRow}>
+              <Text style={[styles.levelText, { color: colors.text, fontSize: s(FontSize.xs) }]}>
+                LEVEL {level}
+              </Text>
+              <Text style={[styles.xpText, { color: colors.primary, fontSize: s(FontSize.sm) }]}>
+                {displayXP} XP
+              </Text>
+            </View>
 
-            {/* Filters */}
-            {routines.length > 0 && (
-              <View style={[styles.filterRow, { marginBottom: s(Spacing.md) }]}>
-                {(['all', 'active', 'done'] as FilterType[]).map((f) => (
-                  <TouchableOpacity
-                    key={f}
-                    style={[
-                      styles.filterTab,
-                      {
-                        paddingHorizontal: s(isSmall ? 10 : 14),
-                        paddingVertical: s(7),
-                        backgroundColor: filter === f ? colors.primary : colors.surface,
-                      },
-                    ]}
-                    onPress={() => setFilter(f)}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[
-                      styles.filterTabText,
-                      { color: filter === f ? '#fff' : colors.textMuted, fontSize: s(FontSize.sm) },
-                    ]}>
-                      {f.charAt(0).toUpperCase() + f.slice(1)}
-                    </Text>
-                  </TouchableOpacity>
+            {/* XP bar */}
+            <View style={[styles.xpTrack, { backgroundColor: colors.border }]}>
+              <View style={[styles.xpFill, { backgroundColor: colors.primary, width: `${Math.round(xpProgress * 100)}%` }]} />
+            </View>
+          </View>
+
+          {/* ── Quote Card ─────────────────────────────────────── */}
+          <QuoteCard />
+
+          {/* ── Today's Habits ─────────────────────────────────── */}
+          {routines.length > 0 && (
+            <>
+              <View style={[styles.sectionHeader, { marginBottom: s(Spacing.sm + 2) }]}>
+                <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.lg) }]}>
+                  Today's Habits
+                </Text>
+                <TouchableOpacity>
+                  <Text style={[styles.viewAll, { color: colors.primary, fontSize: s(FontSize.xs) }]}>VIEW ALL</Text>
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingBottom: Spacing.sm }}
+              >
+                {routines.slice(0, 6).map((r) => (
+                  <HabitCard key={r.id} routine={r} onCheckIn={toggleRoutine} />
                 ))}
+              </ScrollView>
 
-                <View style={{ flex: 1 }} />
+              <View style={{ height: s(Spacing.md) }} />
+            </>
+          )}
 
-                {completedCount > 0 && (
-                  <TouchableOpacity
-                    style={[styles.clearBtn, { backgroundColor: colors.dangerLight }]}
-                    onPress={clearCompleted}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="trash-outline" size={s(13)} color={colors.danger} />
-                    <Text style={[styles.clearBtnText, { color: colors.danger, fontSize: s(FontSize.xs) }]}>
-                      Clear done
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            )}
+          {/* ── Today's Tasks ──────────────────────────────────── */}
+          <View style={[styles.sectionHeader, { marginBottom: 0 }]}>
+            <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.lg) }]}>
+              Today's Tasks
+            </Text>
+          </View>
 
-            {routines.length > 0 && (
-              <Text style={[styles.sectionCount, { color: colors.textMuted, fontSize: s(FontSize.xs), marginBottom: s(Spacing.sm) }]}>
-                {filter === 'all'
-                  ? `${routines.length} routine${routines.length !== 1 ? 's' : ''}`
-                  : filter === 'active'
-                  ? `${filtered.length} active`
-                  : `${filtered.length} completed`}
-              </Text>
-            )}
-          </>
-        }
-        renderItem={({ item }) => (
-          <RoutineItem routine={item} onToggle={toggleRoutine} onDelete={deleteRoutine} />
-        )}
-        ListEmptyComponent={
-          routines.length === 0 ? (
-            <EmptyState />
-          ) : (
-            <View style={styles.noResults}>
-              <Ionicons name="search-outline" size={s(26)} color={colors.border} />
-              <Text style={[styles.noResultsText, { color: colors.textMuted, fontSize: s(FontSize.base) }]}>
-                {filter === 'active' ? 'No active routines' : 'No completed routines yet'}
+          {routines.length === 0 ? (
+            <View style={styles.emptyTasks}>
+              <Ionicons name="clipboard-outline" size={s(36)} color={colors.border} />
+              <Text style={[styles.emptyText, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
+                No routines yet.{'\n'}Tap + to add your first one!
               </Text>
             </View>
-          )
-        }
-        ListFooterComponent={<View style={{ height: insets.bottom + 96 }} />}
-      />
+          ) : (
+            <View style={[styles.taskList, { backgroundColor: colors.surface }]}>
+              {routines.map((r, i) => (
+                <RoutineItem
+                  key={r.id}
+                  routine={r}
+                  onToggle={toggleRoutine}
+                  onDelete={deleteRoutine}
+                />
+              ))}
+            </View>
+          )}
 
-      {/* FAB */}
-      <Animated.View style={[styles.fabWrap, { bottom: insets.bottom + 20, transform: [{ scale: fabScale }] }]}>
+        </View>
+      </ScrollView>
+
+      {/* ── FAB ──────────────────────────────────────────────── */}
+      <Animated.View
+        style={[
+          styles.fabWrap,
+          { bottom: BOTTOM_NAV_H + 12, transform: [{ scale: fabScale }] },
+        ]}
+      >
         <TouchableOpacity
-          style={[
-            styles.fab,
-            {
-              backgroundColor: colors.primary,
-              shadowColor: colors.primary,
-              width: s(56),
-              height: s(56),
-              borderRadius: s(28),
-            },
-          ]}
+          style={[styles.fab, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
           onPress={onFabPress}
           activeOpacity={1}
         >
-          <Ionicons name="add" size={s(26)} color="#fff" />
+          <Ionicons name="add" size={s(28)} color="#fff" />
         </TouchableOpacity>
       </Animated.View>
+
+      {/* ── Bottom Nav ───────────────────────────────────────── */}
+      <View style={styles.navWrap}>
+        <BottomNav activeIndex={0} />
+      </View>
 
       <AddRoutineInput
         visible={showAddModal}
@@ -244,49 +264,90 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+
+  // header
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  headerLeft: { flex: 1, marginRight: Spacing.sm },
-  greeting: { fontWeight: '500', marginBottom: 3 },
-  appTitle: { fontWeight: '800', letterSpacing: -1, lineHeight: undefined },
-  date: { fontWeight: '400', marginTop: 4 },
-  avatar: { alignItems: 'center', justifyContent: 'center' },
-  filterRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
-  filterTab: {
-    borderRadius: Radius.full,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  filterTabText: { fontWeight: '600', letterSpacing: 0.1 },
-  clearBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: Spacing.sm + 2,
-    paddingVertical: Spacing.xs + 3,
-    borderRadius: Radius.full,
+    justifyContent: 'space-between',
+    marginBottom: Spacing.md,
+    paddingTop: Spacing.sm,
   },
-  clearBtnText: { fontWeight: '600' },
-  sectionCount: {
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  avatar: { resizeMode: 'cover' },
+  appName: { fontWeight: '800', letterSpacing: -0.3 },
+  gearBtn: {
+    width: 36, height: 36, borderRadius: 18,
+    alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 4, elevation: 2,
   },
-  noResults: { alignItems: 'center', gap: Spacing.sm, paddingTop: Spacing.xxl },
-  noResultsText: { fontWeight: '500' },
+
+  // greeting
+  greetRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
+  greetLeft: { flex: 1, marginRight: Spacing.sm },
+  greeting: { fontWeight: '800', letterSpacing: -0.5, lineHeight: undefined },
+  date: { fontWeight: '400', marginTop: 4 },
+  streakBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: Spacing.sm + 2, paddingVertical: Spacing.xs + 2,
+    borderRadius: Radius.full, marginTop: 4,
+  },
+  streakEmoji: { fontSize: 13 },
+  streakText: { fontWeight: '800', letterSpacing: 0.5 },
+
+  // progress card
+  card: {
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 3,
+  },
+  ringWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.md },
+  ringCenter: {
+    position: 'absolute', alignItems: 'center', justifyContent: 'center',
+  },
+  ringPct: { fontWeight: '800', letterSpacing: -1 },
+  ringLabel: { fontWeight: '700', letterSpacing: 1.5, marginTop: 2 },
+  xpRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    width: '100%', marginBottom: Spacing.sm,
+  },
+  levelText: { fontWeight: '800', letterSpacing: 1 },
+  xpText: { fontWeight: '800' },
+  xpTrack: { width: '100%', height: 7, borderRadius: Radius.full, overflow: 'hidden' },
+  xpFill: { height: '100%', borderRadius: Radius.full },
+
+  // sections
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { fontWeight: '800', letterSpacing: -0.3 },
+  viewAll: { fontWeight: '800', letterSpacing: 1 },
+
+  // tasks
+  taskList: {
+    borderRadius: Radius.xl,
+    paddingHorizontal: Spacing.md,
+    marginTop: Spacing.xs,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  emptyTasks: { alignItems: 'center', paddingVertical: Spacing.xxl, gap: Spacing.md },
+  emptyText: { textAlign: 'center', lineHeight: 22, fontWeight: '500' },
+
+  // fab
   fabWrap: { position: 'absolute', right: 20 },
   fab: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 10,
+    width: 58, height: 58, borderRadius: 16,
+    alignItems: 'center', justifyContent: 'center',
+    shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.4, shadowRadius: 16, elevation: 12,
   },
+
+  // nav
+  navWrap: { position: 'absolute', bottom: 0, left: 0, right: 0 },
 });

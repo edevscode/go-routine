@@ -13,33 +13,49 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { supabase } from '../lib/supabase';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 
 interface Props {
-  onLogin: () => void;
   onGoSignUp: () => void;
 }
 
-export default function LoginScreen({ onLogin, onGoSignUp }: Props) {
+export default function LoginScreen({ onGoSignUp }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail]       = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError]       = useState('');
+  const [loading, setLoading]   = useState(false);
 
   const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
 
-  function handleSignIn() {
+  async function handleSignIn() {
     setError('');
     if (!email.trim()) { setError('Please enter your email.'); return; }
     if (!email.includes('@')) { setError('Enter a valid email address.'); return; }
     if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
-    onLogin();
+
+    setLoading(true);
+    const { error: err } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    setLoading(false);
+
+    if (err) {
+      setError(
+        err.message.toLowerCase().includes('invalid login credentials')
+          ? 'Incorrect email or password.'
+          : err.message,
+      );
+    }
+    // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
   }
 
   function handleGoogle() {
@@ -50,8 +66,13 @@ export default function LoginScreen({ onLogin, onGoSignUp }: Props) {
     Alert.alert('Coming soon', 'Apple sign-in will be available in a future update.');
   }
 
-  function handleForgot() {
-    Alert.alert('Reset password', 'A reset link would be sent to your email (coming soon).');
+  async function handleForgot() {
+    if (!email.trim() || !email.includes('@')) {
+      Alert.alert('Reset Password', 'Enter your email address above first.');
+      return;
+    }
+    await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
+    Alert.alert('Reset Link Sent', 'Check your inbox for a password reset link.');
   }
 
   return (
@@ -124,11 +145,14 @@ export default function LoginScreen({ onLogin, onGoSignUp }: Props) {
 
             {/* Sign In */}
             <TouchableOpacity
-              style={[styles.signInBtn, { backgroundColor: colors.primary }]}
+              style={[styles.signInBtn, { backgroundColor: loading ? colors.border : colors.primary }]}
               onPress={handleSignIn}
               activeOpacity={0.85}
+              disabled={loading}
             >
-              <Text style={[styles.signInText, { fontSize: s(FontSize.md) }]}>Sign In  →</Text>
+              <Text style={[styles.signInText, { fontSize: s(FontSize.md) }]}>
+                {loading ? 'Signing in…' : 'Sign In  →'}
+              </Text>
             </TouchableOpacity>
 
             {/* Divider */}

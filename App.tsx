@@ -1,13 +1,14 @@
+import 'react-native-url-polyfill/auto';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { type Session } from '@supabase/supabase-js';
+import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
 import { requestPermissions, setupNotifications } from './utils/notifications';
-
-type Screen = 'login' | 'signup' | 'home';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -31,29 +32,52 @@ class ErrorBoundary extends React.Component<
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('login');
+  const [session, setSession]       = useState<Session | null>(null);
+  const [initialized, setInit]      = useState(false);
+  const [authScreen, setAuthScreen] = useState<'login' | 'signup'>('login');
 
   useEffect(() => {
     requestPermissions().then(() => setupNotifications());
+
+    // Restore existing session from AsyncStorage
+    supabase.auth.getSession().then(({ data: { session: s } }) => {
+      setSession(s);
+      setInit(true);
+    });
+
+    // Keep session in sync across sign-in / sign-out / token refresh
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
+      setSession(s);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+  }
+
+  if (!initialized) {
+    return (
+      <SafeAreaProvider>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' }}>
+          <ActivityIndicator size="large" color="#6C63FF" />
+        </View>
+      </SafeAreaProvider>
+    );
+  }
 
   return (
     <SafeAreaProvider>
       <ErrorBoundary>
         <StatusBar style="auto" />
-        {screen === 'login' && (
-          <LoginScreen
-            onLogin={() => setScreen('home')}
-            onGoSignUp={() => setScreen('signup')}
-          />
+        {session ? (
+          <HomeScreen userId={session.user.id} onLogout={handleLogout} />
+        ) : authScreen === 'signup' ? (
+          <SignUpScreen onGoLogin={() => setAuthScreen('login')} />
+        ) : (
+          <LoginScreen onGoSignUp={() => setAuthScreen('signup')} />
         )}
-        {screen === 'signup' && (
-          <SignUpScreen
-            onSignUp={() => setScreen('home')}
-            onGoLogin={() => setScreen('login')}
-          />
-        )}
-        {screen === 'home' && <HomeScreen onLogout={() => setScreen('login')} />}
       </ErrorBoundary>
     </SafeAreaProvider>
   );

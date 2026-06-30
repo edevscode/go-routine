@@ -13,12 +13,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { supabase } from '../lib/supabase';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 
 interface Props {
-  onSignUp: () => void;
   onGoLogin: () => void;
 }
 
@@ -28,27 +28,47 @@ const FEATURES = [
   { icon: 'sparkles' as const, color: '#EC4899', label: 'AI GUIDED' },
 ];
 
-export default function SignUpScreen({ onSignUp, onGoLogin }: Props) {
+export default function SignUpScreen({ onGoLogin }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
 
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [name, setName]         = useState('');
+  const [email, setEmail]       = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [agreed, setAgreed] = useState(false);
-  const [error, setError] = useState('');
+  const [agreed, setAgreed]     = useState(false);
+  const [error, setError]       = useState('');
+  const [loading, setLoading]   = useState(false);
 
   const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
 
-  function handleCreate() {
+  async function handleCreate() {
     setError('');
     if (!name.trim()) { setError('Please enter your name.'); return; }
     if (!email.includes('@')) { setError('Enter a valid email address.'); return; }
     if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
     if (!agreed) { setError('Please agree to the Terms & Conditions.'); return; }
-    onSignUp();
+
+    setLoading(true);
+    const { data, error: err } = await supabase.auth.signUp({
+      email: email.trim().toLowerCase(),
+      password,
+      options: { data: { name: name.trim() } },
+    });
+    setLoading(false);
+
+    if (err) { setError(err.message); return; }
+
+    if (!data.session) {
+      // Supabase project has email confirmation enabled
+      Alert.alert(
+        'Check your email',
+        'We sent a confirmation link to your inbox. Verify it to continue.',
+        [{ text: 'OK', onPress: onGoLogin }],
+      );
+    }
+    // If session exists, App.tsx onAuthStateChange fires → HomeScreen shown automatically
   }
 
   function handleTerms() {
@@ -171,11 +191,14 @@ export default function SignUpScreen({ onSignUp, onGoLogin }: Props) {
 
             {/* Create Account */}
             <TouchableOpacity
-              style={[styles.createBtn, { backgroundColor: colors.primary }]}
+              style={[styles.createBtn, { backgroundColor: loading ? colors.border : colors.primary }]}
               onPress={handleCreate}
               activeOpacity={0.85}
+              disabled={loading}
             >
-              <Text style={[styles.createBtnText, { fontSize: s(FontSize.md + 1) }]}>Create Account</Text>
+              <Text style={[styles.createBtnText, { fontSize: s(FontSize.md + 1) }]}>
+                {loading ? 'Creating account…' : 'Create Account'}
+              </Text>
             </TouchableOpacity>
           </View>
 

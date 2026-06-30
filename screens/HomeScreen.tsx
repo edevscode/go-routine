@@ -1,5 +1,6 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Image,
   Platform,
@@ -10,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { supabase } from '../lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AddRoutineInput from '../components/AddRoutineInput';
@@ -36,26 +38,96 @@ function toDateStr(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-interface HomeProps { onLogout: () => void }
+function parseTime(timeStr: string): RoutineTime {
+  const [h, m] = timeStr.split(':').map(Number);
+  return { hour: h, minute: m };
+}
 
-export default function HomeScreen({ onLogout }: HomeProps) {
+function fmtTime(t: RoutineTime): string {
+  return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}:00`;
+}
+
+interface HomeProps { userId: string; onLogout: () => void }
+
+export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
   const [routines, setRoutines] = useState<Routine[]>([]);
+  const [loading, setLoading]   = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [activeTab, setActiveTab] = useState(0);
   const fabScale = useRef(new Animated.Value(1)).current;
+
+  // Ref so callbacks always see the latest routines without being recreated
+  const routinesRef = useRef<Routine[]>([]);
+  routinesRef.current = routines;
+
+  // ─── initial load ────────────────────────────────────────────────────────────
+
+  useEffect(() => {
+    async function load() {
+      // Active routines
+      const { data: rows } = await supabase
+        .from('routines')
+        .select('id, name, period_id, start_time, sort_order, created_at')
+        .eq('user_id', userId)
+        .eq('is_active', true)
+        .order('sort_order');
+
+      if (!rows) { setLoading(false); return; }
+
+      // Last 90 days of completions
+      const since = new Date();
+      since.setDate(since.getDate() - 90);
+      const { data: comps } = await supabase
+        .from('routine_completions')
+        .select('routine_id, completed_date')
+        .eq('user_id', userId)
+        .gte('completed_date', toDateStr(since));
+
+      const today = toDateStr(new Date());
+
+      setRoutines(rows.map((r) => ({
+        id: r.id,
+        text: r.name,
+        completed: (comps ?? []).some((c) => c.routine_id === r.id && c.completed_date === today),
+        createdAt: new Date(r.created_at),
+        period: r.period_id as RoutinePeriod | undefined,
+        startTime: r.start_time ? parseTime(r.start_time) : undefined,
+        completionHistory: (comps ?? [])
+          .filter((c) => c.routine_id === r.id)
+          .map((c) => c.completed_date as string),
+      })));
+
+      setLoading(false);
+    }
+    load();
+  }, [userId]);
 
   // ─── data helpers ────────────────────────────────────────────────────────────
 
   const addRoutine = useCallback(
     async (text: string, period?: RoutinePeriod, startTime?: RoutineTime) => {
+      const { data, error } = await supabase
+        .from('routines')
+        .insert({
+          user_id:    userId,
+          name:       text,
+          period_id:  period ?? null,
+          start_time: startTime ? fmtTime(startTime) : null,
+          sort_order: routinesRef.current.length,
+        })
+        .select('id, created_at')
+        .single();
+
+      if (error || !data) return;
+
       const r: Routine = {
-        id: Date.now().toString(),
+        id: data.id as string,
         text,
         completed: false,
-        createdAt: new Date(),
+        createdAt: new Date(data.created_at as string),
         period,
         startTime,
         completionHistory: [],
@@ -64,45 +136,91 @@ export default function HomeScreen({ onLogout }: HomeProps) {
       r.startNotifId = startNotifId;
       setRoutines((prev) => [r, ...prev]);
     },
-    [],
+    [userId],
   );
 
-  const toggleRoutine = useCallback((id: string) => {
+  const toggleRoutine = useCallback(async (id: string) => {
     const today = toDateStr(new Date());
+    const routine = routinesRef.current.find((r) => r.id === id);
+    if (!routine) return;
+    const wasCompleted = routine.completed;
+
+    // Optimistic update
     setRoutines((prev) =>
       prev.map((r) => {
         if (r.id !== id) return r;
         const history = r.completionHistory ?? [];
-        const wasCompleted = r.completed;
         const newHistory = wasCompleted
           ? history.filter((d) => d !== today)
           : [...history.filter((d) => d !== today), today];
         return { ...r, completed: !wasCompleted, completionHistory: newHistory };
       }),
     );
-  }, []);
 
-  const toggleDay = useCallback((id: string, dateStr: string) => {
+    // Sync to DB
+    if (wasCompleted) {
+      await supabase.from('routine_completions')
+        .delete()
+        .eq('routine_id', id)
+        .eq('completed_date', today);
+    } else {
+      await supabase.from('routine_completions').insert({
+        routine_id: id, user_id: userId, completed_date: today,
+      });
+    }
+  }, [userId]);
+
+  const toggleDay = useCallback(async (id: string, dateStr: string) => {
     const today = toDateStr(new Date());
+    const routine = routinesRef.current.find((r) => r.id === id);
+    if (!routine) return;
+    const wasCompleted = (routine.completionHistory ?? []).includes(dateStr);
+
+    // Optimistic update
     setRoutines((prev) =>
       prev.map((r) => {
         if (r.id !== id) return r;
         const history = r.completionHistory ?? [];
-        const newHistory = history.includes(dateStr)
+        const newHistory = wasCompleted
           ? history.filter((d) => d !== dateStr)
           : [...history, dateStr];
         return { ...r, completed: newHistory.includes(today), completionHistory: newHistory };
       }),
     );
-  }, []);
 
-  const deleteRoutine = useCallback((id: string) => {
+    // Sync to DB
+    if (wasCompleted) {
+      await supabase.from('routine_completions')
+        .delete()
+        .eq('routine_id', id)
+        .eq('completed_date', dateStr);
+    } else {
+      await supabase.from('routine_completions').insert({
+        routine_id: id, user_id: userId, completed_date: dateStr,
+      });
+    }
+  }, [userId]);
+
+  const deleteRoutine = useCallback(async (id: string) => {
+    // Optimistic
     setRoutines((prev) => {
       const t = prev.find((r) => r.id === id);
       if (t) cancelRoutineNotifications(t);
       return prev.filter((r) => r.id !== id);
     });
+    // Soft-delete in DB (history preserved)
+    await supabase.from('routines').update({ is_active: false }).eq('id', id);
   }, []);
+
+  // ─── loading screen ──────────────────────────────────────────────────────────
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
 
   // ─── derived stats ───────────────────────────────────────────────────────────
 

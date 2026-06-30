@@ -17,6 +17,7 @@ import BottomNav from '../components/BottomNav';
 import TimelineItem from '../components/TimelineItem';
 import HabitsScreen from './HabitsScreen';
 import CalendarScreen from './CalendarScreen';
+import StatsScreen from './StatsScreen';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -306,6 +307,23 @@ export default function HomeScreen() {
             routines={routines}
             scrollPadBottom={BOTTOM_NAV_H + 80}
           />
+        </>
+      )}
+
+      {/* ── Tab 3: Stats ────────────────────────────────── */}
+      {activeTab === 3 && (
+        <>
+          <View style={{ height: statusBarH + insets.top }} />
+          <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
+            <View style={styles.headerLeft}>
+              <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
+              <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
+            </View>
+            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+              <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+          <StatsScreen routines={routines} scrollPadBottom={BOTTOM_NAV_H + 80} />
         </>
       )}
 

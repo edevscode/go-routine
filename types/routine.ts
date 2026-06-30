@@ -30,4 +30,5 @@ export interface Routine {
   period?: RoutinePeriod;
   startTime?: RoutineTime;
   startNotifId?: string;
+  completionHistory?: string[]; // "YYYY-MM-DD" dates when completed
 }

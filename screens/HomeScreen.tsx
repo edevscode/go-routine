@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AddRoutineInput from '../components/AddRoutineInput';
 import BottomNav from '../components/BottomNav';
 import TimelineItem from '../components/TimelineItem';
+import HabitsScreen from './HabitsScreen';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -25,12 +26,20 @@ import { cancelRoutineNotifications, scheduleRoutineNotifications } from '../uti
 const AVATAR = require('../assets/icon.png') as number;
 const PERIOD_ORDER: RoutinePeriod[] = ['morning', 'afternoon', 'evening', 'night'];
 
+function toDateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export default function HomeScreen() {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [activeTab, setActiveTab] = useState(0);
   const fabScale = useRef(new Animated.Value(1)).current;
 
   // ─── data helpers ────────────────────────────────────────────────────────────
@@ -44,6 +53,7 @@ export default function HomeScreen() {
         createdAt: new Date(),
         period,
         startTime,
+        completionHistory: [],
       };
       const { startNotifId } = await scheduleRoutineNotifications(r);
       r.startNotifId = startNotifId;
@@ -53,7 +63,32 @@ export default function HomeScreen() {
   );
 
   const toggleRoutine = useCallback((id: string) => {
-    setRoutines((prev) => prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r)));
+    const today = toDateStr(new Date());
+    setRoutines((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const history = r.completionHistory ?? [];
+        const wasCompleted = r.completed;
+        const newHistory = wasCompleted
+          ? history.filter((d) => d !== today)
+          : [...history.filter((d) => d !== today), today];
+        return { ...r, completed: !wasCompleted, completionHistory: newHistory };
+      }),
+    );
+  }, []);
+
+  const toggleDay = useCallback((id: string, dateStr: string) => {
+    const today = toDateStr(new Date());
+    setRoutines((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const history = r.completionHistory ?? [];
+        const newHistory = history.includes(dateStr)
+          ? history.filter((d) => d !== dateStr)
+          : [...history, dateStr];
+        return { ...r, completed: newHistory.includes(today), completionHistory: newHistory };
+      }),
+    );
   }, []);
 
   const deleteRoutine = useCallback((id: string) => {
@@ -100,147 +135,172 @@ export default function HomeScreen() {
   const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
   const BOTTOM_NAV_H = 60 + Math.max(insets.bottom, 8);
 
+  const headerBlock = (
+    <>
+      <View style={{ height: statusBarH + insets.top }} />
+      <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
+        <View style={styles.headerLeft}>
+          <Image
+            source={AVATAR}
+            style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }}
+          />
+          <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>
+            Go Routine
+          </Text>
+        </View>
+        <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+          <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
+        </TouchableOpacity>
+      </View>
+    </>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: BOTTOM_NAV_H + 80 }}
-      >
-        <View style={{ height: statusBarH + insets.top }} />
 
-        {/* ── Header ───────────────────────────────────────── */}
-        <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
-          <View style={styles.headerLeft}>
-            <Image
-              source={AVATAR}
-              style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }}
-            />
-            <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>
-              Go Routine
-            </Text>
-          </View>
-          <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
-            <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
-          </TouchableOpacity>
-        </View>
-
-        <View style={{ paddingHorizontal: s(Spacing.md + 4) }}>
-
-          {/* ── Progress Card ─────────────────────────────── */}
-          <View style={[styles.progressCard, { backgroundColor: colors.surface }]}>
-            <Text style={[styles.progressLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
-              TODAY'S ROUTINE
-            </Text>
-            <Text style={[styles.progressPct, { color: colors.text, fontSize: s(FontSize.xxxl) }]}>
-              {pct}% Complete
-            </Text>
-
-            {/* Linear bar */}
-            <View style={[styles.barTrack, { backgroundColor: colors.border }]}>
-              <View
-                style={[
-                  styles.barFill,
-                  { backgroundColor: colors.primary, width: `${pct}%` as `${number}%` },
-                ]}
-              />
-            </View>
-
-            <Text style={[styles.progressSub, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-              {totalCount === 0
-                ? 'Add your first routine below.'
-                : remaining === 0
-                ? 'All done! Great work today 🎉'
-                : `${remaining} habit${remaining !== 1 ? 's' : ''} remaining for peak focus.`}
-            </Text>
-          </View>
-
-          {/* ── Period sections ───────────────────────────── */}
-          {sections.map((section) => (
-            <View key={section.period} style={{ marginTop: s(Spacing.lg) }}>
-              {/* Section header */}
-              <View style={styles.sectionHeader}>
-                <Ionicons
-                  name={section.config.icon as keyof typeof Ionicons.glyphMap}
-                  size={s(20)}
-                  color={section.config.color}
-                />
-                <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
-                  {section.config.label}
-                </Text>
-              </View>
-
-              {/* Timeline */}
-              <View style={{ marginTop: s(Spacing.sm) }}>
-                {section.items.map((routine, i) => (
-                  <TimelineItem
-                    key={routine.id}
-                    routine={routine}
-                    isFirst={i === 0}
-                    isLast={i === section.items.length - 1}
-                    onToggle={toggleRoutine}
-                    onDelete={deleteRoutine}
-                  />
-                ))}
-              </View>
-            </View>
-          ))}
-
-          {/* ── Ungrouped (no period) ─────────────────────── */}
-          {ungrouped.length > 0 && (
-            <View style={{ marginTop: s(Spacing.lg) }}>
-              <View style={styles.sectionHeader}>
-                <Ionicons name="list-outline" size={s(20)} color={colors.textMuted} />
-                <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
-                  General
-                </Text>
-              </View>
-              <View style={{ marginTop: s(Spacing.sm) }}>
-                {ungrouped.map((routine, idx) => (
-                  <TimelineItem
-                    key={routine.id}
-                    routine={routine}
-                    isFirst={idx === 0}
-                    isLast={idx === ungrouped.length - 1}
-                    onToggle={toggleRoutine}
-                    onDelete={deleteRoutine}
-                  />
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* ── Empty state ───────────────────────────────── */}
-          {routines.length === 0 && (
-            <View style={styles.empty}>
-              <Ionicons name="clipboard-outline" size={s(52)} color={colors.border} />
-              <Text style={[styles.emptyTitle, { color: colors.text, fontSize: s(FontSize.md) }]}>
-                No routines yet
-              </Text>
-              <Text style={[styles.emptyText, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-                Tap + to add your first daily habit.
-              </Text>
-            </View>
-          )}
-
-        </View>
-      </ScrollView>
-
-      {/* ── FAB ─────────────────────────────────────────── */}
-      <Animated.View
-        style={[styles.fabWrap, { bottom: BOTTOM_NAV_H + 16, transform: [{ scale: fabScale }] }]}
-      >
-        <TouchableOpacity
-          style={[styles.fab, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
-          onPress={onFabPress}
-          activeOpacity={1}
+      {/* ── Tab 0: Daily Timeline ────────────────────────── */}
+      {activeTab === 0 && (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: BOTTOM_NAV_H + 80 }}
         >
-          <Ionicons name="add" size={s(30)} color="#fff" />
-        </TouchableOpacity>
-      </Animated.View>
+          {headerBlock}
+
+          <View style={{ paddingHorizontal: s(Spacing.md + 4) }}>
+            {/* Progress Card */}
+            <View style={[styles.progressCard, { backgroundColor: colors.surface }]}>
+              <Text style={[styles.progressLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+                TODAY'S ROUTINE
+              </Text>
+              <Text style={[styles.progressPct, { color: colors.text, fontSize: s(FontSize.xxxl) }]}>
+                {pct}% Complete
+              </Text>
+              <View style={[styles.barTrack, { backgroundColor: colors.border }]}>
+                <View style={[styles.barFill, { backgroundColor: colors.primary, width: `${pct}%` as `${number}%` }]} />
+              </View>
+              <Text style={[styles.progressSub, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
+                {totalCount === 0
+                  ? 'Add your first routine below.'
+                  : remaining === 0
+                  ? 'All done! Great work today 🎉'
+                  : `${remaining} habit${remaining !== 1 ? 's' : ''} remaining for peak focus.`}
+              </Text>
+            </View>
+
+            {/* Period sections */}
+            {sections.map((section) => (
+              <View key={section.period} style={{ marginTop: s(Spacing.lg) }}>
+                <View style={styles.sectionHeader}>
+                  <Ionicons
+                    name={section.config.icon as keyof typeof Ionicons.glyphMap}
+                    size={s(20)}
+                    color={section.config.color}
+                  />
+                  <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
+                    {section.config.label}
+                  </Text>
+                </View>
+                <View style={{ marginTop: s(Spacing.sm) }}>
+                  {section.items.map((routine, i) => (
+                    <TimelineItem
+                      key={routine.id}
+                      routine={routine}
+                      isFirst={i === 0}
+                      isLast={i === section.items.length - 1}
+                      onToggle={toggleRoutine}
+                      onDelete={deleteRoutine}
+                    />
+                  ))}
+                </View>
+              </View>
+            ))}
+
+            {/* Ungrouped */}
+            {ungrouped.length > 0 && (
+              <View style={{ marginTop: s(Spacing.lg) }}>
+                <View style={styles.sectionHeader}>
+                  <Ionicons name="list-outline" size={s(20)} color={colors.textMuted} />
+                  <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
+                    General
+                  </Text>
+                </View>
+                <View style={{ marginTop: s(Spacing.sm) }}>
+                  {ungrouped.map((routine, idx) => (
+                    <TimelineItem
+                      key={routine.id}
+                      routine={routine}
+                      isFirst={idx === 0}
+                      isLast={idx === ungrouped.length - 1}
+                      onToggle={toggleRoutine}
+                      onDelete={deleteRoutine}
+                    />
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {/* Empty state */}
+            {routines.length === 0 && (
+              <View style={styles.empty}>
+                <Ionicons name="clipboard-outline" size={s(52)} color={colors.border} />
+                <Text style={[styles.emptyTitle, { color: colors.text, fontSize: s(FontSize.md) }]}>
+                  No routines yet
+                </Text>
+                <Text style={[styles.emptyText, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
+                  Tap + to add your first daily habit.
+                </Text>
+              </View>
+            )}
+          </View>
+        </ScrollView>
+      )}
+
+      {/* ── Tab 1: Habits Tracker ────────────────────────── */}
+      {activeTab === 1 && (
+        <>
+          <View style={{ height: statusBarH + insets.top }} />
+          <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
+            <View style={styles.headerLeft}>
+              <Image
+                source={AVATAR}
+                style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }}
+              />
+              <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>
+                Go Routine
+              </Text>
+            </View>
+            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+              <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+          <HabitsScreen
+            routines={routines}
+            scrollPadBottom={BOTTOM_NAV_H + 80}
+            onToggleDay={toggleDay}
+            onDelete={deleteRoutine}
+            onAddPress={onFabPress}
+          />
+        </>
+      )}
+
+      {/* ── FAB (tab 0 only) ─────────────────────────────── */}
+      {activeTab === 0 && (
+        <Animated.View
+          style={[styles.fabWrap, { bottom: BOTTOM_NAV_H + 16, transform: [{ scale: fabScale }] }]}
+        >
+          <TouchableOpacity
+            style={[styles.fab, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
+            onPress={onFabPress}
+            activeOpacity={1}
+          >
+            <Ionicons name="add" size={s(30)} color="#fff" />
+          </TouchableOpacity>
+        </Animated.View>
+      )}
 
       {/* ── Bottom Nav ───────────────────────────────────── */}
       <View style={styles.navWrap}>
-        <BottomNav activeIndex={1} />
+        <BottomNav activeIndex={activeTab} onTabPress={setActiveTab} />
       </View>
 
       <AddRoutineInput
@@ -280,41 +340,18 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   progressLabel: {
-    fontWeight: '700',
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
-    textAlign: 'center',
-    marginBottom: Spacing.xs,
+    fontWeight: '700', letterSpacing: 1.4,
+    textTransform: 'uppercase', textAlign: 'center', marginBottom: Spacing.xs,
   },
-  progressPct: {
-    fontWeight: '800',
-    letterSpacing: -1,
-    textAlign: 'center',
-    marginBottom: Spacing.md,
-  },
-  barTrack: {
-    width: '100%',
-    height: 8,
-    borderRadius: Radius.full,
-    overflow: 'hidden',
-    marginBottom: Spacing.sm,
-  },
+  progressPct: { fontWeight: '800', letterSpacing: -1, textAlign: 'center', marginBottom: Spacing.md },
+  barTrack: { width: '100%', height: 8, borderRadius: Radius.full, overflow: 'hidden', marginBottom: Spacing.sm },
   barFill: { height: '100%', borderRadius: Radius.full },
   progressSub: { textAlign: 'center', fontWeight: '400' },
 
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   sectionTitle: { fontWeight: '800', letterSpacing: -0.3 },
 
-  empty: {
-    alignItems: 'center',
-    paddingTop: Spacing.xxl,
-    paddingBottom: Spacing.xl,
-    gap: Spacing.sm,
-  },
+  empty: { alignItems: 'center', paddingTop: Spacing.xxl, paddingBottom: Spacing.xl, gap: Spacing.sm },
   emptyTitle: { fontWeight: '700' },
   emptyText: { fontWeight: '400', textAlign: 'center' },
 

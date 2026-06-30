@@ -53,7 +53,7 @@ export default function App() {
             onGoLogin={() => setScreen('login')}
           />
         )}
-        {screen === 'home' && <HomeScreen />}
+        {screen === 'home' && <HomeScreen onLogout={() => setScreen('login')} />}
       </ErrorBoundary>
     </SafeAreaProvider>
   );

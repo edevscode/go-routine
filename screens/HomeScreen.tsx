@@ -15,7 +15,9 @@ import { supabase } from '../lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AddRoutineInput from '../components/AddRoutineInput';
+import AddCheckInModal from '../components/AddCheckInModal';
 import BottomNav from '../components/BottomNav';
+import CheckInCard from '../components/CheckInCard';
 import TimelineItem from '../components/TimelineItem';
 import HabitsScreen from './HabitsScreen';
 import CalendarScreen from './CalendarScreen';
@@ -25,6 +27,7 @@ import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { PERIODS, type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
+import { type CheckIn } from '../types/checkin';
 import { cancelRoutineNotifications, scheduleRoutineNotifications } from '../utils/notifications';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -53,15 +56,19 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
-  const [routines, setRoutines] = useState<Routine[]>([]);
-  const [loading, setLoading]   = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [activeTab, setActiveTab] = useState(0);
+  const [routines, setRoutines]           = useState<Routine[]>([]);
+  const [checkIns, setCheckIns]           = useState<CheckIn[]>([]);
+  const [loading, setLoading]             = useState(true);
+  const [showAddModal, setShowAddModal]   = useState(false);
+  const [showCheckInModal, setShowCheckInModal] = useState(false);
+  const [activeTab, setActiveTab]         = useState(0);
   const fabScale = useRef(new Animated.Value(1)).current;
 
-  // Ref so callbacks always see the latest routines without being recreated
+  // Refs so callbacks always see the latest data without being recreated
   const routinesRef = useRef<Routine[]>([]);
   routinesRef.current = routines;
+  const checkInsRef = useRef<CheckIn[]>([]);
+  checkInsRef.current = checkIns;
 
   // ─── initial load ────────────────────────────────────────────────────────────
 
@@ -98,6 +105,33 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         completionHistory: (comps ?? [])
           .filter((c) => c.routine_id === r.id)
           .map((c) => c.completed_date as string),
+      })));
+
+      // ── Load check-ins ───────────────────────────────────────
+      const { data: ciRows } = await supabase
+        .from('check_ins')
+        .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, sort_order, created_at')
+        .eq('user_id', userId)
+        .eq('is_active', true)
+        .order('sort_order');
+
+      const { data: ciLogs } = await supabase
+        .from('check_in_logs')
+        .select('check_in_id')
+        .eq('user_id', userId)
+        .eq('logged_date', today);
+
+      setCheckIns((ciRows ?? []).map((ci) => ({
+        id:          ci.id as string,
+        name:        ci.name as string,
+        description: ci.description as string,
+        icon:        ci.icon as string,
+        color:       ci.color as string,
+        bgColor:     ci.bg_color as string,
+        targetCount: ci.target_count as number,
+        xpPerLog:    ci.xp_per_log as number,
+        todayCount:  (ciLogs ?? []).filter((l) => l.check_in_id === ci.id).length,
+        createdAt:   new Date(ci.created_at as string),
       })));
 
       setLoading(false);
@@ -202,14 +236,57 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   }, [userId]);
 
   const deleteRoutine = useCallback(async (id: string) => {
-    // Optimistic
     setRoutines((prev) => {
       const t = prev.find((r) => r.id === id);
       if (t) cancelRoutineNotifications(t);
       return prev.filter((r) => r.id !== id);
     });
-    // Soft-delete in DB (history preserved)
     await supabase.from('routines').update({ is_active: false }).eq('id', id);
+  }, []);
+
+  // ─── check-in helpers ────────────────────────────────────────────────────────
+
+  const logCheckIn = useCallback(async (id: string) => {
+    const ci = checkInsRef.current.find((c) => c.id === id);
+    if (!ci || ci.todayCount >= ci.targetCount) return;
+
+    // Optimistic
+    setCheckIns((prev) =>
+      prev.map((c) => c.id === id ? { ...c, todayCount: c.todayCount + 1 } : c),
+    );
+
+    await supabase.from('check_in_logs').insert({
+      check_in_id: id, user_id: userId, logged_date: toDateStr(new Date()),
+    });
+  }, [userId]);
+
+  const addCheckIn = useCallback(async (
+    name: string, description: string,
+    icon: string, color: string, bgColor: string,
+    targetCount: number,
+  ) => {
+    const { data, error } = await supabase
+      .from('check_ins')
+      .insert({
+        user_id: userId, name, description, icon,
+        color, bg_color: bgColor, target_count: targetCount,
+        sort_order: checkInsRef.current.length,
+      })
+      .select('id, created_at')
+      .single();
+
+    if (error || !data) return;
+
+    setCheckIns((prev) => [...prev, {
+      id: data.id as string, name, description, icon, color, bgColor,
+      targetCount, xpPerLog: 25, todayCount: 0,
+      createdAt: new Date(data.created_at as string),
+    }]);
+  }, [userId]);
+
+  const deleteCheckIn = useCallback(async (id: string) => {
+    setCheckIns((prev) => prev.filter((c) => c.id !== id));
+    await supabase.from('check_ins').update({ is_active: false }).eq('id', id);
   }, []);
 
   // ─── loading screen ──────────────────────────────────────────────────────────
@@ -308,6 +385,50 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                   ? 'All done! Great work today 🎉'
                   : `${remaining} habit${remaining !== 1 ? 's' : ''} remaining for peak focus.`}
               </Text>
+            </View>
+
+            {/* ── Today's Habits (check-ins) ──────────── */}
+            <View style={{ marginTop: s(Spacing.lg) }}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
+                  Today's Habits
+                </Text>
+                <TouchableOpacity onPress={() => setShowCheckInModal(true)}>
+                  <Text style={{ color: colors.primary, fontWeight: '800', fontSize: s(FontSize.sm) }}>
+                    + ADD
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {checkIns.length === 0 ? (
+                <TouchableOpacity
+                  style={[styles.emptyHabits, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                  onPress={() => setShowCheckInModal(true)}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="add-circle-outline" size={s(28)} color={colors.textMuted} />
+                  <Text style={[{ color: colors.textMuted, fontSize: s(FontSize.sm), fontWeight: '600' }]}>
+                    Add your first daily habit
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={{ marginTop: s(Spacing.sm), gap: s(Spacing.sm) }}>
+                  {Array.from({ length: Math.ceil(checkIns.length / 2) }, (_, row) => {
+                    const left  = checkIns[row * 2];
+                    const right = checkIns[row * 2 + 1];
+                    return (
+                      <View key={row} style={{ flexDirection: 'row', gap: s(Spacing.sm) }}>
+                        <View style={{ flex: 1 }}>
+                          <CheckInCard checkIn={left} onCheckIn={logCheckIn} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          {right ? <CheckInCard checkIn={right} onCheckIn={logCheckIn} /> : null}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
             </View>
 
             {/* Period sections */}
@@ -494,6 +615,12 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         onClose={() => setShowAddModal(false)}
         onAdd={addRoutine}
       />
+
+      <AddCheckInModal
+        visible={showCheckInModal}
+        onClose={() => setShowCheckInModal(false)}
+        onAdd={addCheckIn}
+      />
     </View>
   );
 }
@@ -549,4 +676,16 @@ const styles = StyleSheet.create({
   },
 
   navWrap: { position: 'absolute', bottom: 0, left: 0, right: 0 },
+
+  emptyHabits: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderRadius: Radius.xl,
+    paddingVertical: Spacing.lg,
+    marginTop: Spacing.sm,
+  },
 });

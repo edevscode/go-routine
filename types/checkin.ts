@@ -7,7 +7,8 @@ export interface CheckIn {
   bgColor: string;
   targetCount: number;
   xpPerLog: number;
-  todayCount: number;    // derived: COUNT of logs for today (not stored in DB)
+  todayCount: number;         // derived: how many times logged today
+  completionHistory: string[]; // derived: dates where daily count >= targetCount
   createdAt: Date;
 }
 

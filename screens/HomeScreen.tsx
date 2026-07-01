@@ -17,7 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AddRoutineInput from '../components/AddRoutineInput';
 import AddCheckInModal from '../components/AddCheckInModal';
 import BottomNav from '../components/BottomNav';
-import CheckInCard from '../components/CheckInCard';
 import TimelineItem from '../components/TimelineItem';
 import HabitsScreen from './HabitsScreen';
 import CalendarScreen from './CalendarScreen';
@@ -107,7 +106,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
           .map((c) => c.completed_date as string),
       })));
 
-      // ── Load check-ins ───────────────────────────────────────
+      // ── Load check-ins with 30-day log history ───────────────
       const { data: ciRows } = await supabase
         .from('check_ins')
         .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, sort_order, created_at')
@@ -115,24 +114,45 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         .eq('is_active', true)
         .order('sort_order');
 
-      const { data: ciLogs } = await supabase
-        .from('check_in_logs')
-        .select('check_in_id')
-        .eq('user_id', userId)
-        .eq('logged_date', today);
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-      setCheckIns((ciRows ?? []).map((ci) => ({
-        id:          ci.id as string,
-        name:        ci.name as string,
-        description: ci.description as string,
-        icon:        ci.icon as string,
-        color:       ci.color as string,
-        bgColor:     ci.bg_color as string,
-        targetCount: ci.target_count as number,
-        xpPerLog:    ci.xp_per_log as number,
-        todayCount:  (ciLogs ?? []).filter((l) => l.check_in_id === ci.id).length,
-        createdAt:   new Date(ci.created_at as string),
-      })));
+      const { data: allCiLogs } = await supabase
+        .from('check_in_logs')
+        .select('check_in_id, logged_date')
+        .eq('user_id', userId)
+        .gte('logged_date', toDateStr(thirtyDaysAgo));
+
+      // Group logs: key = "ciId::date" → count
+      const logCounts = new Map<string, number>();
+      (allCiLogs ?? []).forEach((l) => {
+        const key = `${l.check_in_id as string}::${l.logged_date as string}`;
+        logCounts.set(key, (logCounts.get(key) ?? 0) + 1);
+      });
+
+      setCheckIns((ciRows ?? []).map((ci) => {
+        const todayCount = logCounts.get(`${ci.id as string}::${today}`) ?? 0;
+        const target     = ci.target_count as number;
+        const completionHistory: string[] = [];
+        logCounts.forEach((count, key) => {
+          if (key.startsWith(`${ci.id as string}::`) && count >= target) {
+            completionHistory.push(key.split('::')[1]);
+          }
+        });
+        return {
+          id:          ci.id as string,
+          name:        ci.name as string,
+          description: ci.description as string,
+          icon:        ci.icon as string,
+          color:       ci.color as string,
+          bgColor:     ci.bg_color as string,
+          targetCount: target,
+          xpPerLog:    ci.xp_per_log as number,
+          todayCount,
+          completionHistory,
+          createdAt:   new Date(ci.created_at as string),
+        };
+      }));
 
       setLoading(false);
     }
@@ -250,13 +270,23 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     const ci = checkInsRef.current.find((c) => c.id === id);
     if (!ci || ci.todayCount >= ci.targetCount) return;
 
-    // Optimistic
+    const today     = toDateStr(new Date());
+    const newCount  = ci.todayCount + 1;
+    const hitTarget = newCount >= ci.targetCount;
+
+    // Optimistic — also update completionHistory when target is hit
     setCheckIns((prev) =>
-      prev.map((c) => c.id === id ? { ...c, todayCount: c.todayCount + 1 } : c),
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const history = hitTarget && !c.completionHistory.includes(today)
+          ? [...c.completionHistory, today]
+          : c.completionHistory;
+        return { ...c, todayCount: newCount, completionHistory: history };
+      }),
     );
 
     await supabase.from('check_in_logs').insert({
-      check_in_id: id, user_id: userId, logged_date: toDateStr(new Date()),
+      check_in_id: id, user_id: userId, logged_date: today,
     });
   }, [userId]);
 
@@ -280,6 +310,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     setCheckIns((prev) => [...prev, {
       id: data.id as string, name, description, icon, color, bgColor,
       targetCount, xpPerLog: 25, todayCount: 0,
+      completionHistory: [],
       createdAt: new Date(data.created_at as string),
     }]);
   }, [userId]);
@@ -387,50 +418,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               </Text>
             </View>
 
-            {/* ── Today's Habits (check-ins) ──────────── */}
-            <View style={{ marginTop: s(Spacing.lg) }}>
-              <View style={styles.sectionHeader}>
-                <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
-                  Today's Habits
-                </Text>
-                <TouchableOpacity onPress={() => setShowCheckInModal(true)}>
-                  <Text style={{ color: colors.primary, fontWeight: '800', fontSize: s(FontSize.sm) }}>
-                    + ADD
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {checkIns.length === 0 ? (
-                <TouchableOpacity
-                  style={[styles.emptyHabits, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                  onPress={() => setShowCheckInModal(true)}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons name="add-circle-outline" size={s(28)} color={colors.textMuted} />
-                  <Text style={[{ color: colors.textMuted, fontSize: s(FontSize.sm), fontWeight: '600' }]}>
-                    Add your first daily habit
-                  </Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={{ marginTop: s(Spacing.sm), gap: s(Spacing.sm) }}>
-                  {Array.from({ length: Math.ceil(checkIns.length / 2) }, (_, row) => {
-                    const left  = checkIns[row * 2];
-                    const right = checkIns[row * 2 + 1];
-                    return (
-                      <View key={row} style={{ flexDirection: 'row', gap: s(Spacing.sm) }}>
-                        <View style={{ flex: 1 }}>
-                          <CheckInCard checkIn={left} onCheckIn={logCheckIn} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          {right ? <CheckInCard checkIn={right} onCheckIn={logCheckIn} /> : null}
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-
             {/* Period sections */}
             {sections.map((section) => (
               <View key={section.period} style={{ marginTop: s(Spacing.lg) }}>
@@ -518,11 +505,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             </TouchableOpacity>
           </View>
           <HabitsScreen
-            routines={routines}
+            checkIns={checkIns}
             scrollPadBottom={BOTTOM_NAV_H + 80}
-            onToggleDay={toggleDay}
-            onDelete={deleteRoutine}
-            onAddPress={onFabPress}
+            onLogCheckIn={logCheckIn}
+            onDeleteCheckIn={deleteCheckIn}
+            onAddPress={() => setShowCheckInModal(true)}
           />
         </>
       )}
@@ -677,15 +664,4 @@ const styles = StyleSheet.create({
 
   navWrap: { position: 'absolute', bottom: 0, left: 0, right: 0 },
 
-  emptyHabits: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderRadius: Radius.xl,
-    paddingVertical: Spacing.lg,
-    marginTop: Spacing.sm,
-  },
 });

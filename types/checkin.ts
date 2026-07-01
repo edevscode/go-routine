@@ -10,6 +10,7 @@ export interface CheckIn {
   todayCount: number;         // derived: how many times logged today
   completionHistory: string[]; // derived: dates where daily count >= targetCount
   createdAt: Date;
+  recurrenceDays?: number[];  // 0=Mon…6=Sun; undefined/empty = every day
 }
 
 export const CHECKIN_PRESETS = [

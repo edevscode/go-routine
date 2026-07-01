@@ -31,4 +31,5 @@ export interface Routine {
   startTime?: RoutineTime;
   startNotifId?: string;
   completionHistory?: string[]; // "YYYY-MM-DD" dates when completed
+  recurrenceDays?: number[];    // 0=Mon…6=Sun; undefined/empty = every day
 }

@@ -46,6 +46,13 @@
           "icon": "./assets/icon.png",
           "color": "#5E5CE6"
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Go Routine to access your photos to set a profile picture.",
+          "cameraPermission": "Allow Go Routine to take a profile photo."
+        }
       ]
     ]
   }

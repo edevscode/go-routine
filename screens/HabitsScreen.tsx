@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -17,6 +17,7 @@ interface Props {
   checkIns: CheckIn[];
   scrollPadBottom: number;
   onLogCheckIn: (id: string) => void;
+  onEditCheckIn: (id: string) => void;
   onDeleteCheckIn: (id: string) => void;
   onAddPress: () => void;
 }
@@ -51,9 +52,10 @@ function getWeekRange(dates: Date[]): string {
   return `${months[first.getMonth()]} ${first.getDate()} – ${last.getDate()}`;
 }
 
-export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, onDeleteCheckIn, onAddPress }: Props) {
+export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, onEditCheckIn, onDeleteCheckIn, onAddPress }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const todayStr  = toDateStr(new Date());
   const weekDates = getWeekDates();
@@ -183,7 +185,11 @@ export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, 
               weekDates={weekDates}
               todayStr={todayStr}
               onCheckIn={onLogCheckIn}
+              onEdit={onEditCheckIn}
               onDelete={onDeleteCheckIn}
+              menuOpen={openMenuId === ci.id}
+              onMenuOpen={() => setOpenMenuId(ci.id)}
+              onMenuClose={() => setOpenMenuId(null)}
             />
           ))
         )}

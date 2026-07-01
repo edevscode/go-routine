@@ -49,6 +49,14 @@ function fmtTime(t: RoutineTime): string {
   return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}:00`;
 }
 
+// 0=Mon…6=Sun to match DAY_LABELS order; undefined/empty = every day
+function isScheduledToday(recurrenceDays?: number[]): boolean {
+  if (!recurrenceDays || recurrenceDays.length === 0) return true;
+  const jsDow  = new Date().getDay();          // 0=Sun, 1=Mon…
+  const ourDow = (jsDow + 6) % 7;             // 0=Mon…6=Sun
+  return recurrenceDays.includes(ourDow);
+}
+
 interface HomeProps { userId: string; onLogout: () => void }
 
 export default function HomeScreen({ userId, onLogout }: HomeProps) {
@@ -58,9 +66,13 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const [routines, setRoutines]           = useState<Routine[]>([]);
   const [checkIns, setCheckIns]           = useState<CheckIn[]>([]);
   const [loading, setLoading]             = useState(true);
-  const [showAddModal, setShowAddModal]   = useState(false);
+  const [profile, setProfile]             = useState<{ displayName: string; avatarUrl: string | null }>({ displayName: '', avatarUrl: null });
+  const [showAddModal, setShowAddModal]         = useState(false);
   const [showCheckInModal, setShowCheckInModal] = useState(false);
-  const [activeTab, setActiveTab]         = useState(0);
+  const [editingRoutine, setEditingRoutine]     = useState<Routine | null>(null);
+  const [editingCheckIn, setEditingCheckIn]     = useState<CheckIn | null>(null);
+  const [activeTab, setActiveTab]               = useState(0);
+  const [openMenuId, setOpenMenuId]             = useState<string | null>(null);
   const fabScale = useRef(new Animated.Value(1)).current;
 
   // Refs so callbacks always see the latest data without being recreated
@@ -76,7 +88,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       // Active routines
       const { data: rows } = await supabase
         .from('routines')
-        .select('id, name, period_id, start_time, sort_order, created_at')
+        .select('id, name, period_id, start_time, recurrence_days, sort_order, created_at')
         .eq('user_id', userId)
         .eq('is_active', true)
         .order('sort_order');
@@ -101,6 +113,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         createdAt: new Date(r.created_at),
         period: r.period_id as RoutinePeriod | undefined,
         startTime: r.start_time ? parseTime(r.start_time) : undefined,
+        recurrenceDays: (r.recurrence_days as number[] | null) ?? undefined,
         completionHistory: (comps ?? [])
           .filter((c) => c.routine_id === r.id)
           .map((c) => c.completed_date as string),
@@ -109,7 +122,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       // ── Load check-ins with 30-day log history ───────────────
       const { data: ciRows } = await supabase
         .from('check_ins')
-        .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, sort_order, created_at')
+        .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, recurrence_days, sort_order, created_at')
         .eq('user_id', userId)
         .eq('is_active', true)
         .order('sort_order');
@@ -147,12 +160,21 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
           color:       ci.color as string,
           bgColor:     ci.bg_color as string,
           targetCount: target,
-          xpPerLog:    ci.xp_per_log as number,
+          xpPerLog:       ci.xp_per_log as number,
+          recurrenceDays: (ci.recurrence_days as number[] | null) ?? undefined,
           todayCount,
           completionHistory,
-          createdAt:   new Date(ci.created_at as string),
+          createdAt:      new Date(ci.created_at as string),
         };
       }));
+
+      // Profile
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('display_name, avatar_url')
+        .eq('id', userId)
+        .single();
+      if (prof) setProfile({ displayName: (prof.display_name as string) || '', avatarUrl: (prof.avatar_url as string | null) ?? null });
 
       setLoading(false);
     }
@@ -162,15 +184,16 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   // ─── data helpers ────────────────────────────────────────────────────────────
 
   const addRoutine = useCallback(
-    async (text: string, period?: RoutinePeriod, startTime?: RoutineTime) => {
+    async (text: string, period?: RoutinePeriod, startTime?: RoutineTime, recurrenceDays?: number[]) => {
       const { data, error } = await supabase
         .from('routines')
         .insert({
-          user_id:    userId,
-          name:       text,
-          period_id:  period ?? null,
-          start_time: startTime ? fmtTime(startTime) : null,
-          sort_order: routinesRef.current.length,
+          user_id:         userId,
+          name:            text,
+          period_id:       period ?? null,
+          start_time:      startTime ? fmtTime(startTime) : null,
+          recurrence_days: recurrenceDays ?? null,
+          sort_order:      routinesRef.current.length,
         })
         .select('id, created_at')
         .single();
@@ -184,6 +207,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         createdAt: new Date(data.created_at as string),
         period,
         startTime,
+        recurrenceDays,
         completionHistory: [],
       };
       const { startNotifId } = await scheduleRoutineNotifications(r);
@@ -224,37 +248,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     }
   }, [userId]);
 
-  const toggleDay = useCallback(async (id: string, dateStr: string) => {
-    const today = toDateStr(new Date());
-    const routine = routinesRef.current.find((r) => r.id === id);
-    if (!routine) return;
-    const wasCompleted = (routine.completionHistory ?? []).includes(dateStr);
-
-    // Optimistic update
-    setRoutines((prev) =>
-      prev.map((r) => {
-        if (r.id !== id) return r;
-        const history = r.completionHistory ?? [];
-        const newHistory = wasCompleted
-          ? history.filter((d) => d !== dateStr)
-          : [...history, dateStr];
-        return { ...r, completed: newHistory.includes(today), completionHistory: newHistory };
-      }),
-    );
-
-    // Sync to DB
-    if (wasCompleted) {
-      await supabase.from('routine_completions')
-        .delete()
-        .eq('routine_id', id)
-        .eq('completed_date', dateStr);
-    } else {
-      await supabase.from('routine_completions').insert({
-        routine_id: id, user_id: userId, completed_date: dateStr,
-      });
-    }
-  }, [userId]);
-
   const deleteRoutine = useCallback(async (id: string) => {
     setRoutines((prev) => {
       const t = prev.find((r) => r.id === id);
@@ -262,6 +255,24 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       return prev.filter((r) => r.id !== id);
     });
     await supabase.from('routines').update({ is_active: false }).eq('id', id);
+  }, []);
+
+  const editRoutine = useCallback((id: string) => {
+    const r = routinesRef.current.find((x) => x.id === id);
+    if (r) setEditingRoutine(r);
+  }, []);
+
+  const updateRoutine = useCallback(async (
+    id: string, text: string, period: RoutinePeriod, startTime: RoutineTime, recurrenceDays?: number[],
+  ) => {
+    setRoutines((prev) =>
+      prev.map((r) => r.id === id ? { ...r, text, period, startTime, recurrenceDays } : r),
+    );
+    setEditingRoutine(null);
+    await supabase.from('routines').update({
+      name: text, period_id: period, start_time: fmtTime(startTime),
+      recurrence_days: recurrenceDays ?? null,
+    }).eq('id', id);
   }, []);
 
   // ─── check-in helpers ────────────────────────────────────────────────────────
@@ -293,13 +304,14 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const addCheckIn = useCallback(async (
     name: string, description: string,
     icon: string, color: string, bgColor: string,
-    targetCount: number,
+    targetCount: number, recurrenceDays?: number[],
   ) => {
     const { data, error } = await supabase
       .from('check_ins')
       .insert({
         user_id: userId, name, description, icon,
         color, bg_color: bgColor, target_count: targetCount,
+        recurrence_days: recurrenceDays ?? null,
         sort_order: checkInsRef.current.length,
       })
       .select('id, created_at')
@@ -310,6 +322,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     setCheckIns((prev) => [...prev, {
       id: data.id as string, name, description, icon, color, bgColor,
       targetCount, xpPerLog: 25, todayCount: 0,
+      recurrenceDays,
       completionHistory: [],
       createdAt: new Date(data.created_at as string),
     }]);
@@ -319,6 +332,34 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     setCheckIns((prev) => prev.filter((c) => c.id !== id));
     await supabase.from('check_ins').update({ is_active: false }).eq('id', id);
   }, []);
+
+  const editCheckIn = useCallback((id: string) => {
+    const ci = checkInsRef.current.find((c) => c.id === id);
+    if (ci) setEditingCheckIn(ci);
+  }, []);
+
+  const updateCheckIn = useCallback(async (
+    id: string,
+    name: string, description: string,
+    icon: string, color: string, bgColor: string,
+    targetCount: number, recurrenceDays?: number[],
+  ) => {
+    setCheckIns((prev) =>
+      prev.map((c) => c.id === id ? { ...c, name, description, icon, color, bgColor, targetCount, recurrenceDays } : c),
+    );
+    setEditingCheckIn(null);
+    await supabase.from('check_ins').update({
+      name, description, icon, color, bg_color: bgColor, target_count: targetCount,
+      recurrence_days: recurrenceDays ?? null,
+    }).eq('id', id);
+  }, []);
+
+  const updateProfile = useCallback(async (displayName: string, avatarUrl?: string) => {
+    const patch: Record<string, string> = { display_name: displayName, updated_at: new Date().toISOString() };
+    if (avatarUrl !== undefined) patch.avatar_url = avatarUrl;
+    await supabase.from('profiles').update(patch).eq('id', userId);
+    setProfile((prev) => ({ ...prev, displayName, ...(avatarUrl !== undefined ? { avatarUrl } : {}) }));
+  }, [userId]);
 
   // ─── loading screen ──────────────────────────────────────────────────────────
 
@@ -330,19 +371,21 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     );
   }
 
-  // ─── derived stats ───────────────────────────────────────────────────────────
+  // ─── derived stats (today's scheduled routines only) ────────────────────────
 
-  const completedCount = routines.filter((r) => r.completed).length;
-  const totalCount = routines.length;
-  const pct = totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100);
-  const remaining = totalCount - completedCount;
+  const todayRoutines  = routines.filter((r) => isScheduledToday(r.recurrenceDays));
+  const todayCheckIns  = checkIns.filter((ci) => isScheduledToday(ci.recurrenceDays));
+  const completedCount = todayRoutines.filter((r) => r.completed).length;
+  const totalCount     = todayRoutines.length;
+  const pct            = totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100);
+  const remaining      = totalCount - completedCount;
 
   // ─── grouping ────────────────────────────────────────────────────────────────
 
   const sections = PERIOD_ORDER.map((p) => ({
     period: p,
     config: PERIODS.find((c) => c.key === p)!,
-    items: routines
+    items: todayRoutines
       .filter((r) => r.period === p)
       .sort((a, b) => {
         if (!a.startTime) return 1;
@@ -351,7 +394,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       }),
   })).filter((s) => s.items.length > 0);
 
-  const ungrouped = routines.filter((r) => !r.period);
+  const ungrouped = todayRoutines.filter((r) => !r.period);
 
   // ─── FAB ────────────────────────────────────────────────────────────────────
 
@@ -418,6 +461,69 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               </Text>
             </View>
 
+            {/* Today's Habits quick-access */}
+            {todayCheckIns.length > 0 && (
+              <View style={{ marginTop: s(Spacing.lg) }}>
+                <View style={[styles.sectionHeader, { justifyContent: 'space-between' }]}>
+                  <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
+                    Today's Habits
+                  </Text>
+                  <TouchableOpacity onPress={() => setActiveTab(1)}>
+                    <Text style={{ color: colors.primary, fontSize: s(FontSize.sm), fontWeight: '700' }}>
+                      VIEW ALL
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={{ marginTop: s(Spacing.sm) }}
+                  contentContainerStyle={{ gap: s(Spacing.sm), paddingRight: s(Spacing.md) }}
+                >
+                  {todayCheckIns.map((ci) => {
+                    const done = ci.todayCount >= ci.targetCount;
+                    return (
+                      <View key={ci.id} style={[styles.habitCard, { backgroundColor: colors.surface, width: s(140) }]}>
+                        <View style={styles.habitCardTop}>
+                          <View style={[styles.habitCardIcon, { backgroundColor: ci.bgColor, width: s(40), height: s(40), borderRadius: s(20) }]}>
+                            <Ionicons name={ci.icon as keyof typeof Ionicons.glyphMap} size={s(20)} color={ci.color} />
+                          </View>
+                          <View style={[styles.xpBadge, { backgroundColor: ci.bgColor }]}>
+                            <Ionicons name="flash" size={s(10)} color={ci.color} />
+                            <Text style={[styles.xpText, { color: ci.color, fontSize: s(FontSize.xs - 1) }]}>
+                              {ci.xpPerLog}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={[styles.habitCardName, { color: colors.text, fontSize: s(FontSize.sm) }]} numberOfLines={1}>
+                          {ci.name}
+                        </Text>
+                        <Text style={[styles.habitCardProgress, { color: colors.textMuted, fontSize: s(FontSize.xs) }]} numberOfLines={1}>
+                          {ci.todayCount}/{ci.targetCount}{ci.description ? ` ${ci.description}` : ''}
+                        </Text>
+                        {done ? (
+                          <View style={styles.doneBtn}>
+                            <Ionicons name="checkmark" size={s(12)} color="#22C55E" />
+                            <Text style={[styles.doneBtnText, { fontSize: s(FontSize.xs) }]}>DONE</Text>
+                          </View>
+                        ) : (
+                          <TouchableOpacity
+                            style={[styles.checkInBtn, { backgroundColor: ci.color + '18', borderColor: ci.color + '50' }]}
+                            onPress={() => logCheckIn(ci.id)}
+                            activeOpacity={0.7}
+                          >
+                            <Text style={[styles.checkInBtnText, { color: ci.color, fontSize: s(FontSize.xs) }]}>
+                              CHECK IN
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+
             {/* Period sections */}
             {sections.map((section) => (
               <View key={section.period} style={{ marginTop: s(Spacing.lg) }}>
@@ -439,7 +545,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                       isFirst={i === 0}
                       isLast={i === section.items.length - 1}
                       onToggle={toggleRoutine}
+                      onEdit={editRoutine}
                       onDelete={deleteRoutine}
+                      menuOpen={openMenuId === routine.id}
+                      onMenuOpen={() => setOpenMenuId(routine.id)}
+                      onMenuClose={() => setOpenMenuId(null)}
                     />
                   ))}
                 </View>
@@ -463,7 +573,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                       isFirst={idx === 0}
                       isLast={idx === ungrouped.length - 1}
                       onToggle={toggleRoutine}
+                      onEdit={editRoutine}
                       onDelete={deleteRoutine}
+                      menuOpen={openMenuId === routine.id}
+                      onMenuOpen={() => setOpenMenuId(routine.id)}
+                      onMenuClose={() => setOpenMenuId(null)}
                     />
                   ))}
                 </View>
@@ -508,6 +622,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             checkIns={checkIns}
             scrollPadBottom={BOTTOM_NAV_H + 80}
             onLogCheckIn={logCheckIn}
+            onEditCheckIn={editCheckIn}
             onDeleteCheckIn={deleteCheckIn}
             onAddPress={() => setShowCheckInModal(true)}
           />
@@ -534,7 +649,12 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
           </View>
           <CalendarScreen
             routines={routines}
+            checkIns={checkIns}
             scrollPadBottom={BOTTOM_NAV_H + 80}
+            onEditRoutine={editRoutine}
+            onDeleteRoutine={deleteRoutine}
+            onEditCheckIn={editCheckIn}
+            onDeleteCheckIn={deleteCheckIn}
           />
         </>
       )}
@@ -570,9 +690,13 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             </TouchableOpacity>
           </View>
           <ProfileScreen
+            userId={userId}
             routines={routines}
+            displayName={profile.displayName}
+            avatarUrl={profile.avatarUrl}
             scrollPadBottom={BOTTOM_NAV_H + 80}
             onLogout={onLogout}
+            onUpdateProfile={updateProfile}
           />
         </>
       )}
@@ -598,15 +722,29 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       </View>
 
       <AddRoutineInput
-        visible={showAddModal}
-        onClose={() => setShowAddModal(false)}
+        visible={showAddModal || editingRoutine !== null}
+        editId={editingRoutine?.id}
+        initialValues={editingRoutine ? { text: editingRoutine.text, startTime: editingRoutine.startTime, recurrenceDays: editingRoutine.recurrenceDays } : undefined}
+        onClose={() => { setShowAddModal(false); setEditingRoutine(null); }}
         onAdd={addRoutine}
+        onSave={updateRoutine}
       />
 
       <AddCheckInModal
-        visible={showCheckInModal}
-        onClose={() => setShowCheckInModal(false)}
+        visible={showCheckInModal || editingCheckIn !== null}
+        editId={editingCheckIn?.id}
+        initialValues={editingCheckIn ? {
+          name:          editingCheckIn.name,
+          description:   editingCheckIn.description,
+          icon:          editingCheckIn.icon,
+          color:         editingCheckIn.color,
+          bgColor:       editingCheckIn.bgColor,
+          targetCount:   editingCheckIn.targetCount,
+          recurrenceDays: editingCheckIn.recurrenceDays,
+        } : undefined}
+        onClose={() => { setShowCheckInModal(false); setEditingCheckIn(null); }}
         onAdd={addCheckIn}
+        onSave={updateCheckIn}
       />
     </View>
   );
@@ -654,6 +792,42 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingTop: Spacing.xxl, paddingBottom: Spacing.xl, gap: Spacing.sm },
   emptyTitle: { fontWeight: '700' },
   emptyText: { fontWeight: '400', textAlign: 'center' },
+
+  habitCard: {
+    borderRadius: Radius.xl,
+    padding: Spacing.md,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    gap: Spacing.xs,
+  },
+  habitCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: Spacing.xs,
+  },
+  habitCardIcon: { alignItems: 'center', justifyContent: 'center' },
+  xpBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 2,
+    borderRadius: 99, paddingHorizontal: 6, paddingVertical: 3,
+  },
+  xpText: { fontWeight: '700' },
+  habitCardName: { fontWeight: '700', letterSpacing: -0.2 },
+  habitCardProgress: { fontWeight: '400' },
+  checkInBtn: {
+    borderWidth: 1.5, borderRadius: 99,
+    paddingVertical: 5, alignItems: 'center', marginTop: Spacing.xs,
+  },
+  checkInBtnText: { fontWeight: '800', letterSpacing: 0.4 },
+  doneBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 3, borderRadius: 99, paddingVertical: 5, marginTop: Spacing.xs,
+    backgroundColor: '#DCFCE7',
+  },
+  doneBtnText: { fontWeight: '800', color: '#22C55E', letterSpacing: 0.4 },
 
   fabWrap: { position: 'absolute', right: 20 },
   fab: {

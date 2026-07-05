@@ -108,7 +108,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
 
       const today = toDateStr(new Date());
 
-      setRoutines(rows.map((r) => ({
+      const loadedRoutines = rows.map((r) => ({
         id: r.id,
         text: r.name,
         completed: (comps ?? []).some((c) => c.routine_id === r.id && c.completed_date === today),
@@ -119,7 +119,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         completionHistory: (comps ?? [])
           .filter((c) => c.routine_id === r.id)
           .map((c) => c.completed_date as string),
-      })));
+      }));
+      setRoutines(loadedRoutines);
+      // Reschedule here using the local array — calling this in .then() would
+      // use a stale ref since React state hasn't committed yet at that point.
+      rescheduleAllRoutines(loadedRoutines);
 
       // ── Load check-ins with 30-day log history ───────────────
       const { data: ciRows } = await supabase
@@ -180,11 +184,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
 
       setLoading(false);
     }
-    load().then(() => {
-      // Re-sync all scheduled notifications after load so recurrence days and
-      // times are always correct, even after the app was restarted or updated.
-      rescheduleAllRoutines(routinesRef.current);
-    });
+    load();
   }, [userId]);
 
   // ─── data helpers ────────────────────────────────────────────────────────────

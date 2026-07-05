@@ -1,18 +1,20 @@
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import type { Routine, RoutineTime } from '../types/routine';
 
-export async function setupNotifications() {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
-  });
+// Register the handler synchronously at module load — before any notification
+// can arrive, so nothing is ever silently dropped.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
+export async function setupNotifications() {
   if (Platform.OS === 'android') {
     for (const id of ['routine-alarm', 'routine-confirm']) {
       await Notifications.deleteNotificationChannelAsync(id).catch(() => {});
@@ -65,6 +67,24 @@ function toExpoWeekday(d: number): number {
   return (d + 2) % 7 || 7;
 }
 
+function promptExactAlarmPermission() {
+  Alert.alert(
+    'Allow Exact Alarms',
+    'To make your routine alarms fire at the exact scheduled time, please enable "Alarms & Reminders" for Go Routine in your device settings.',
+    [
+      { text: 'Not Now', style: 'cancel' },
+      {
+        text: 'Open Settings',
+        onPress: () => {
+          if (Platform.OS === 'android') {
+            Linking.openSettings().catch(() => {});
+          }
+        },
+      },
+    ],
+  );
+}
+
 export async function scheduleRoutineNotifications(
   routine: Routine,
   opts: { silent?: boolean } = {},
@@ -78,7 +98,6 @@ export async function scheduleRoutineNotifications(
 
   try {
     if (everyDay) {
-      // One DAILY trigger — fires at the same time every day
       const id = await Notifications.scheduleNotificationAsync({
         content: { title: '⏰ Time to start!', body: routine.text, sound: true },
         trigger: {
@@ -90,7 +109,6 @@ export async function scheduleRoutineNotifications(
       });
       startNotifIds.push(id);
     } else {
-      // One WEEKLY trigger per selected day so only the right days fire
       for (const d of days) {
         const id = await Notifications.scheduleNotificationAsync({
           content: { title: '⏰ Time to start!', body: routine.text, sound: true },
@@ -105,11 +123,15 @@ export async function scheduleRoutineNotifications(
         startNotifIds.push(id);
       }
     }
-  } catch (e) {
-    console.warn('[notifications] schedule failed:', e);
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.warn('[notifications] schedule failed:', msg);
+    // Android 12+: exact alarm permission not granted — tell the user
+    if (Platform.OS === 'android' && msg.toLowerCase().includes('exact')) {
+      promptExactAlarmPermission();
+    }
   }
 
-  // Confirmation toast — only when the user just created/updated a routine
   if (!opts.silent && routine.startTime) {
     const dayLabel = everyDay ? 'every day' : `${days!.length} day${days!.length > 1 ? 's' : ''} a week`;
     Notifications.scheduleNotificationAsync({
@@ -140,7 +162,8 @@ export async function cancelRoutineNotifications(routine: Routine) {
 }
 
 // Called on app start: cancel everything and re-schedule all active routines.
-// This self-heals after restarts when IDs were lost, and keeps recurrence in sync.
+// Pass the routines array directly — do NOT read from a React ref here, because
+// state may not have been committed to the ref yet when this is called.
 export async function rescheduleAllRoutines(routines: Routine[]): Promise<void> {
   await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
   for (const r of routines) {

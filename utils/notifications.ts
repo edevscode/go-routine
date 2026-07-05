@@ -9,12 +9,14 @@ import type { Routine, RoutineTime } from '../types/routine';
 // custom in-app banner (NotificationBanner) instead of the system heads-up,
 // which prevents a double-banner. When the app is in the background the system
 // always shows its own heads-up regardless of this flag.
+// shouldShowAlert: false → foreground is handled by the in-app banner in App.tsx.
+// Background/closed: system always shows its own heads-up regardless of this flag.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowAlert: true,
+    shouldShowAlert: false,
     shouldPlaySound: true,
     shouldSetBadge: false,
-    shouldShowBanner: true,
+    shouldShowBanner: false,
     shouldShowList: true,
   }),
 });
@@ -26,29 +28,18 @@ export async function setupNotifications() {
     }
 
     await Notifications.setNotificationChannelAsync('routine-alarm', {
-      name: 'Routine Alarm',
-      importance: Notifications.AndroidImportance.MAX,
+      name: 'Routine Reminders',
+      importance: Notifications.AndroidImportance.HIGH,
       enableVibrate: true,
-      vibrationPattern: [0, 600, 300, 600, 300, 600],
+      vibrationPattern: [0, 250, 150, 250],
       lightColor: '#5E5CE6',
-      bypassDnd: true,
       sound: 'default',
-      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-      audioAttributes: {
-        usage: Notifications.AndroidAudioUsage.ALARM,
-        contentType: Notifications.AndroidAudioContentType.SONIFICATION,
-        flags: {
-          enforceAudibility: true,
-          requestHardwareAudioVideoSynchronization: false,
-        },
-      },
     });
 
     await Notifications.setNotificationChannelAsync('routine-confirm', {
       name: 'Routine Confirmation',
       importance: Notifications.AndroidImportance.DEFAULT,
-      enableVibrate: true,
-      vibrationPattern: [0, 150],
+      enableVibrate: false,
     });
   }
 }

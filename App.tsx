@@ -1,9 +1,10 @@
 import 'react-native-url-polyfill/auto';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { type Session } from '@supabase/supabase-js';
+import * as Notifications from 'expo-notifications';
 import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
@@ -11,6 +12,7 @@ import SignUpScreen from './screens/SignUpScreen';
 import { requestPermissions, setupNotifications } from './utils/notifications';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
+import NotificationBanner, { type BannerPayload } from './components/NotificationBanner';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -40,6 +42,9 @@ function AppInner() {
   const [session, setSession]       = useState<Session | null>(null);
   const [initialized, setInit]      = useState(false);
   const [authScreen, setAuthScreen] = useState<'login' | 'signup'>('login');
+  const [banner, setBanner]         = useState<BannerPayload | null>(null);
+  const listenerRef = useRef<Notifications.EventSubscription | null>(null);
+
   useEffect(() => {
     requestPermissions().then(() => {
       setupNotifications();
@@ -54,8 +59,17 @@ function AppInner() {
       setSession(s);
     });
 
+    // Show in-app banner when a notification arrives while the app is open.
+    // Background/closed notifications are handled by the OS automatically.
+    listenerRef.current = Notifications.addNotificationReceivedListener((notif) => {
+      const title = notif.request.content.title ?? '';
+      const body  = notif.request.content.body  ?? '';
+      if (title || body) setBanner({ title, body });
+    });
+
     return () => {
       subscription.unsubscribe();
+      listenerRef.current?.remove();
     };
   }, []);
 
@@ -83,6 +97,9 @@ function AppInner() {
         <LoginScreen onGoSignUp={() => setAuthScreen('signup')} />
       )}
 
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        <NotificationBanner notification={banner} onDismiss={() => setBanner(null)} />
+      </View>
     </View>
   );
 }

@@ -1,10 +1,9 @@
 import 'react-native-url-polyfill/auto';
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { type Session } from '@supabase/supabase-js';
-import * as Notifications from 'expo-notifications';
 import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
@@ -12,7 +11,6 @@ import SignUpScreen from './screens/SignUpScreen';
 import { promptBatteryOptimizationIfNeeded, requestPermissions, setupNotifications } from './utils/notifications';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
-import NotificationBanner, { type BannerPayload } from './components/NotificationBanner';
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -42,9 +40,6 @@ function AppInner() {
   const [session, setSession]       = useState<Session | null>(null);
   const [initialized, setInit]      = useState(false);
   const [authScreen, setAuthScreen] = useState<'login' | 'signup'>('login');
-  const [banner, setBanner]         = useState<BannerPayload | null>(null);
-  const listenerRef = useRef<Notifications.EventSubscription | null>(null);
-
   useEffect(() => {
     requestPermissions().then((granted) => {
       setupNotifications();
@@ -60,17 +55,8 @@ function AppInner() {
       setSession(s);
     });
 
-    // Intercept foreground notifications and show our custom in-app banner
-    // instead of the system heads-up (shouldShowAlert is false in the handler).
-    listenerRef.current = Notifications.addNotificationReceivedListener((notif) => {
-      const title = notif.request.content.title ?? '';
-      const body  = notif.request.content.body  ?? '';
-      if (title || body) setBanner({ title, body });
-    });
-
     return () => {
       subscription.unsubscribe();
-      listenerRef.current?.remove();
     };
   }, []);
 
@@ -98,10 +84,6 @@ function AppInner() {
         <LoginScreen onGoSignUp={() => setAuthScreen('signup')} />
       )}
 
-      {/* Absolutely fills the root so the banner is never clipped by any child view */}
-      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-        <NotificationBanner notification={banner} onDismiss={() => setBanner(null)} />
-      </View>
     </View>
   );
 }

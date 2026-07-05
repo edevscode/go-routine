@@ -44,10 +44,10 @@ export async function promptBatteryOptimizationIfNeeded(): Promise<void> {
 // always shows its own heads-up regardless of this flag.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowAlert: false,
+    shouldShowAlert: true,
     shouldPlaySound: true,
     shouldSetBadge: false,
-    shouldShowBanner: false,
+    shouldShowBanner: true,
     shouldShowList: true,
   }),
 });

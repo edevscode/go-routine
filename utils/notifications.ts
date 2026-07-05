@@ -4,12 +4,17 @@ import type { Routine, RoutineTime } from '../types/routine';
 
 // Register the handler synchronously at module load — before any notification
 // can arrive, so nothing is ever silently dropped.
+//
+// shouldShowAlert: false — when the app is in the foreground we show our own
+// custom in-app banner (NotificationBanner) instead of the system heads-up,
+// which prevents a double-banner. When the app is in the background the system
+// always shows its own heads-up regardless of this flag.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowAlert: true,
+    shouldShowAlert: false,
     shouldPlaySound: true,
     shouldSetBadge: false,
-    shouldShowBanner: true,
+    shouldShowBanner: false,
     shouldShowList: true,
   }),
 });

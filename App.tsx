@@ -1,6 +1,6 @@
 import 'react-native-url-polyfill/auto';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { type Session } from '@supabase/supabase-js';
@@ -57,7 +57,8 @@ function AppInner() {
       setSession(s);
     });
 
-    // Show in-app banner whenever a notification fires while the app is open
+    // Intercept foreground notifications and show our custom in-app banner
+    // instead of the system heads-up (shouldShowAlert is false in the handler).
     listenerRef.current = Notifications.addNotificationReceivedListener((notif) => {
       const title = notif.request.content.title ?? '';
       const body  = notif.request.content.body  ?? '';
@@ -85,6 +86,7 @@ function AppInner() {
   return (
     <View style={{ flex: 1 }}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+
       {session ? (
         <HomeScreen userId={session.user.id} onLogout={handleLogout} />
       ) : authScreen === 'signup' ? (
@@ -92,7 +94,11 @@ function AppInner() {
       ) : (
         <LoginScreen onGoSignUp={() => setAuthScreen('signup')} />
       )}
-      <NotificationBanner notification={banner} onDismiss={() => setBanner(null)} />
+
+      {/* Absolutely fills the root so the banner is never clipped by any child view */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        <NotificationBanner notification={banner} onDismiss={() => setBanner(null)} />
+      </View>
     </View>
   );
 }

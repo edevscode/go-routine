@@ -15,6 +15,7 @@ import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type ThemePreference } from '../contexts/ThemeContext';
+import { openBatteryOptimizationSettings } from '../utils/notifications';
 
 interface Props {
   scrollPadBottom: number;
@@ -138,7 +139,7 @@ export default function SettingsScreen({ scrollPadBottom }: Props) {
           icon="alarm-outline"
           label="Daily Reminder"
           sub="Best time to check in"
-          isLast
+          isLast={Platform.OS !== 'android'}
           right={
             <TouchableOpacity
               style={[styles.timePill, { backgroundColor: colors.primaryLight }]}
@@ -151,6 +152,16 @@ export default function SettingsScreen({ scrollPadBottom }: Props) {
             </TouchableOpacity>
           }
         />
+        {Platform.OS === 'android' && (
+          <SettingsRow
+            icon="battery-charging-outline"
+            label="Background Alarms"
+            sub="Allow alarms when app is closed"
+            isLast
+            right={<Ionicons name="chevron-forward" size={s(18)} color={colors.textMuted} />}
+            onPress={openBatteryOptimizationSettings}
+          />
+        )}
       </View>
 
       {/* ── Data & Account ───────────────────────────── */}

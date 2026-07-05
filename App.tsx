@@ -9,7 +9,7 @@ import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
-import { requestPermissions, setupNotifications } from './utils/notifications';
+import { promptBatteryOptimizationIfNeeded, requestPermissions, setupNotifications } from './utils/notifications';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
 import NotificationBanner, { type BannerPayload } from './components/NotificationBanner';
@@ -46,7 +46,10 @@ function AppInner() {
   const listenerRef = useRef<Notifications.EventSubscription | null>(null);
 
   useEffect(() => {
-    requestPermissions().then(() => setupNotifications());
+    requestPermissions().then((granted) => {
+      setupNotifications();
+      if (granted) promptBatteryOptimizationIfNeeded();
+    });
 
     supabase.auth.getSession().then(({ data: { session: s } }) => {
       setSession(s);

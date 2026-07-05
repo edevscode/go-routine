@@ -4,10 +4,8 @@ import {
   Alert,
   Image,
   Keyboard,
-  Platform,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -16,7 +14,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import Svg, { Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import { supabase } from '../lib/supabase';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
@@ -30,6 +27,7 @@ interface Props {
   avatarUrl: string | null;
   scrollPadBottom: number;
   onLogout: () => void;
+  onOpenSettings: () => void;
   onUpdateProfile: (displayName: string, avatarUrl?: string) => Promise<void>;
 }
 
@@ -38,12 +36,6 @@ const ACHIEVEMENTS = [
   { icon: 'flash-outline' as const, color: '#10B981', bg: '#D1FAE5', name: 'FOCUS\nMASTER',   check: (_: number, c: number) => c >= 5  },
   { icon: 'body-outline'  as const, color: '#8B5CF6', bg: '#EDE9FE', name: 'ZEN\nPATH',       check: (_: number, __: number, r: number) => r >= 3 },
 ];
-
-function fmtTime(h: number, m: number): string {
-  const ampm = h < 12 ? 'AM' : 'PM';
-  const hh = h % 12 || 12;
-  return `${String(hh).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
-}
 
 function getAllDates(routines: Routine[]): Set<string> {
   const s = new Set<string>();
@@ -74,7 +66,7 @@ function getInitials(name: string): string {
   return name.trim().split(/\s+/).map((w) => w[0]?.toUpperCase() ?? '').slice(0, 2).join('');
 }
 
-export default function ProfileScreen({ userId, routines, displayName, avatarUrl, scrollPadBottom, onLogout, onUpdateProfile }: Props) {
+export default function ProfileScreen({ userId, routines, displayName, avatarUrl, scrollPadBottom, onLogout, onOpenSettings, onUpdateProfile }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
 
@@ -82,10 +74,6 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
   const [nameInput, setNameInput]           = useState(displayName);
   const [savingName, setSavingName]         = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [notifEnabled, setNotifEnabled]     = useState(true);
-  const [reminderHour, setReminderHour]     = useState(8);
-  const [reminderMin, setReminderMin]       = useState(30);
-  const [showTimePicker, setShowTimePicker] = useState(false);
   const nameInputRef = useRef<TextInput>(null);
 
   // Keep nameInput in sync when displayName loads from server
@@ -103,11 +91,6 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
   const RING        = s(100);
   const STROKE      = s(4);
   const AVATAR_SIZE = RING - STROKE * 2 - s(4);
-
-  function handleTimeChange(_: unknown, date?: Date) {
-    setShowTimePicker(Platform.OS === 'ios');
-    if (date) { setReminderHour(date.getHours()); setReminderMin(date.getMinutes()); }
-  }
 
   function startEditName() {
     setEditingName(true);
@@ -159,28 +142,6 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
     } finally {
       setUploadingPhoto(false);
     }
-  }
-
-  function SettingsRow({
-    icon, label, sub, right, isLast,
-  }: {
-    icon: keyof typeof Ionicons.glyphMap;
-    label: string; sub: string;
-    right?: React.ReactNode;
-    isLast?: boolean;
-  }) {
-    return (
-      <View style={[styles.settingsRow, !isLast && { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
-        <View style={[styles.settingsIconBox, { backgroundColor: colors.surfaceAlt }]}>
-          <Ionicons name={icon} size={s(18)} color={colors.textSecondary} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.settingsLabel, { color: colors.text, fontSize: s(FontSize.base) }]}>{label}</Text>
-          <Text style={[styles.settingsSub, { color: colors.textMuted, fontSize: s(FontSize.xs + 1) }]}>{sub}</Text>
-        </View>
-        {right}
-      </View>
-    );
   }
 
   const initials = getInitials(displayName || 'U');
@@ -325,55 +286,21 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
           })}
         </View>
 
-        {/* ── Settings ───────────────────────────────────── */}
-        <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl), marginBottom: s(Spacing.sm) }]}>
-          Settings
-        </Text>
-
-        <View style={[styles.settingsCard, { backgroundColor: colors.surface }]}>
-          <SettingsRow
-            icon="notifications-outline"
-            label="Push Notifications"
-            sub="Daily reminders & updates"
-            right={
-              <Switch
-                value={notifEnabled}
-                onValueChange={setNotifEnabled}
-                trackColor={{ false: colors.border, true: colors.primary }}
-                thumbColor="#fff"
-              />
-            }
-          />
-          <SettingsRow
-            icon="alarm-outline"
-            label="Daily Reminder"
-            sub="Best time to focus"
-            right={
-              <TouchableOpacity
-                style={[styles.timePill, { backgroundColor: colors.primaryLight }]}
-                onPress={() => setShowTimePicker(true)}
-              >
-                <Text style={[styles.timePillText, { color: colors.primary, fontSize: s(FontSize.sm) }]}>
-                  {fmtTime(reminderHour, reminderMin)}
-                </Text>
-                <Ionicons name="pencil" size={s(12)} color={colors.primary} />
-              </TouchableOpacity>
-            }
-          />
-          <SettingsRow
-            icon="cloud-upload-outline"
-            label="Cloud Sync"
-            sub="Last backup: just now"
-            right={<Ionicons name="chevron-forward" size={s(18)} color={colors.textMuted} />}
-          />
-          <SettingsRow
-            icon="share-outline"
-            label="Export Data"
-            sub="Download as CSV or JSON"
-            isLast
-            right={<Ionicons name="chevron-forward" size={s(18)} color={colors.textMuted} />}
-          />
-        </View>
+        {/* ── Settings link ──────────────────────────────── */}
+        <TouchableOpacity
+          style={[styles.settingsLink, { backgroundColor: colors.surface }]}
+          onPress={onOpenSettings}
+          activeOpacity={0.8}
+        >
+          <View style={[styles.settingsLinkIcon, { backgroundColor: colors.surfaceAlt }]}>
+            <Ionicons name="settings-outline" size={s(18)} color={colors.textSecondary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.settingsLinkLabel, { color: colors.text, fontSize: s(FontSize.base) }]}>Settings</Text>
+            <Text style={[styles.settingsLinkSub, { color: colors.textMuted, fontSize: s(FontSize.xs + 1) }]}>Appearance, notifications & more</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={s(18)} color={colors.textMuted} />
+        </TouchableOpacity>
 
         {/* ── Logout ─────────────────────────────────────── */}
         <TouchableOpacity
@@ -398,14 +325,6 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
 
       </View>
 
-      {showTimePicker && (
-        <DateTimePicker
-          value={new Date(2024, 0, 1, reminderHour, reminderMin)}
-          mode="time"
-          is24Hour={false}
-          onChange={handleTimeChange}
-        />
-      )}
     </ScrollView>
   );
 }
@@ -459,22 +378,14 @@ const styles = StyleSheet.create({
   achIcon: { alignItems: 'center', justifyContent: 'center' },
   achName: { fontWeight: '800', letterSpacing: 0.5, textAlign: 'center', lineHeight: 14 },
 
-  settingsCard: {
-    borderRadius: Radius.xl, marginBottom: Spacing.md,
+  settingsLink: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    padding: Spacing.md, borderRadius: Radius.xl, marginBottom: Spacing.md,
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 3,
-    overflow: 'hidden',
   },
-  settingsRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, padding: Spacing.md },
-  settingsIconBox: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  settingsLabel: { fontWeight: '700' },
-  settingsSub: { fontWeight: '400', marginTop: 1 },
-
-  timePill: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingHorizontal: Spacing.sm + 2, paddingVertical: Spacing.xs + 2,
-    borderRadius: Radius.full,
-  },
-  timePillText: { fontWeight: '700' },
+  settingsLinkIcon: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  settingsLinkLabel: { fontWeight: '700' },
+  settingsLinkSub:   { fontWeight: '400', marginTop: 1 },
 
   logoutBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',

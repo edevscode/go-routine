@@ -29,7 +29,8 @@ export interface Routine {
   createdAt: Date;
   period?: RoutinePeriod;
   startTime?: RoutineTime;
-  startNotifId?: string;
+  startNotifId?: string;         // legacy single-ID (kept for cancellation of old entries)
+  startNotifIds?: string[];      // current: one ID per scheduled day
   completionHistory?: string[]; // "YYYY-MM-DD" dates when completed
   recurrenceDays?: number[];    // 0=Mon…6=Sun; undefined/empty = every day
 }

@@ -18,7 +18,6 @@ export async function setupNotifications() {
       await Notifications.deleteNotificationChannelAsync(id).catch(() => {});
     }
 
-    // Main alarm channel — fires when routine starts
     await Notifications.setNotificationChannelAsync('routine-alarm', {
       name: 'Routine Alarm',
       importance: Notifications.AndroidImportance.MAX,
@@ -38,7 +37,6 @@ export async function setupNotifications() {
       },
     });
 
-    // Confirmation channel — fires 5s after adding a routine
     await Notifications.setNotificationChannelAsync('routine-confirm', {
       name: 'Routine Confirmation',
       importance: Notifications.AndroidImportance.DEFAULT,
@@ -62,33 +60,62 @@ export function formatTime(t: RoutineTime): string {
   return `${h}:${m} ${ampm}`;
 }
 
+// Convert app day encoding (Mon=0 … Sun=6) to Expo WEEKLY weekday (Sun=1 … Sat=7)
+function toExpoWeekday(d: number): number {
+  return (d + 2) % 7 || 7;
+}
+
 export async function scheduleRoutineNotifications(
   routine: Routine,
-): Promise<{ startNotifId?: string }> {
-  let startNotifId: string | undefined;
+  opts: { silent?: boolean } = {},
+): Promise<{ startNotifIds: string[] }> {
+  const startNotifIds: string[] = [];
+  if (!routine.startTime) return { startNotifIds };
 
-  if (routine.startTime) {
-    try {
-      startNotifId = await Notifications.scheduleNotificationAsync({
-        content: {
-          title: '⏰ Time to start!',
-          body: routine.text,
-          sound: true,
-        },
+  const { hour, minute } = routine.startTime;
+  const days = routine.recurrenceDays;
+  const everyDay = !days || days.length === 0;
+
+  try {
+    if (everyDay) {
+      // One DAILY trigger — fires at the same time every day
+      const id = await Notifications.scheduleNotificationAsync({
+        content: { title: '⏰ Time to start!', body: routine.text, sound: true },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
-          hour: routine.startTime.hour,
-          minute: routine.startTime.minute,
+          hour,
+          minute,
           channelId: 'routine-alarm',
         },
       });
-    } catch {}
+      startNotifIds.push(id);
+    } else {
+      // One WEEKLY trigger per selected day so only the right days fire
+      for (const d of days) {
+        const id = await Notifications.scheduleNotificationAsync({
+          content: { title: '⏰ Time to start!', body: routine.text, sound: true },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+            weekday: toExpoWeekday(d),
+            hour,
+            minute,
+            channelId: 'routine-alarm',
+          },
+        });
+        startNotifIds.push(id);
+      }
+    }
+  } catch (e) {
+    console.warn('[notifications] schedule failed:', e);
+  }
 
-    // 5-second confirmation so the user knows it's set up
+  // Confirmation toast — only when the user just created/updated a routine
+  if (!opts.silent && routine.startTime) {
+    const dayLabel = everyDay ? 'every day' : `${days!.length} day${days!.length > 1 ? 's' : ''} a week`;
     Notifications.scheduleNotificationAsync({
       content: {
         title: '✅ Alarm set!',
-        body: `"${routine.text}" will ring daily at ${formatTime(routine.startTime)}`,
+        body: `"${routine.text}" will ring at ${formatTime(routine.startTime)}, ${dayLabel}`,
         sound: true,
       },
       trigger: {
@@ -99,11 +126,26 @@ export async function scheduleRoutineNotifications(
     }).catch(() => {});
   }
 
-  return { startNotifId };
+  return { startNotifIds };
 }
 
 export async function cancelRoutineNotifications(routine: Routine) {
-  if (routine.startNotifId) {
-    await Notifications.cancelScheduledNotificationAsync(routine.startNotifId).catch(() => {});
+  const ids = [
+    ...(routine.startNotifIds ?? []),
+    ...(routine.startNotifId ? [routine.startNotifId] : []),
+  ];
+  await Promise.all(
+    ids.map((id) => Notifications.cancelScheduledNotificationAsync(id).catch(() => {}))
+  );
+}
+
+// Called on app start: cancel everything and re-schedule all active routines.
+// This self-heals after restarts when IDs were lost, and keeps recurrence in sync.
+export async function rescheduleAllRoutines(routines: Routine[]): Promise<void> {
+  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+  for (const r of routines) {
+    if (r.startTime) {
+      await scheduleRoutineNotifications(r, { silent: true });
+    }
   }
 }

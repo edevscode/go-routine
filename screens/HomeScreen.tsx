@@ -22,12 +22,13 @@ import HabitsScreen from './HabitsScreen';
 import CalendarScreen from './CalendarScreen';
 import StatsScreen from './StatsScreen';
 import ProfileScreen from './ProfileScreen';
+import SettingsScreen from './SettingsScreen';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { PERIODS, type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import { type CheckIn } from '../types/checkin';
-import { cancelRoutineNotifications, scheduleRoutineNotifications } from '../utils/notifications';
+import { cancelRoutineNotifications, rescheduleAllRoutines, scheduleRoutineNotifications } from '../utils/notifications';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const AVATAR = require('../assets/icon.png') as number;
@@ -72,6 +73,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const [editingRoutine, setEditingRoutine]     = useState<Routine | null>(null);
   const [editingCheckIn, setEditingCheckIn]     = useState<CheckIn | null>(null);
   const [activeTab, setActiveTab]               = useState(0);
+  const [showSettings, setShowSettings]         = useState(false);
   const [openMenuId, setOpenMenuId]             = useState<string | null>(null);
   const fabScale = useRef(new Animated.Value(1)).current;
 
@@ -178,7 +180,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
 
       setLoading(false);
     }
-    load();
+    load().then(() => {
+      // Re-sync all scheduled notifications after load so recurrence days and
+      // times are always correct, even after the app was restarted or updated.
+      rescheduleAllRoutines(routinesRef.current);
+    });
   }, [userId]);
 
   // ─── data helpers ────────────────────────────────────────────────────────────
@@ -210,8 +216,8 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         recurrenceDays,
         completionHistory: [],
       };
-      const { startNotifId } = await scheduleRoutineNotifications(r);
-      r.startNotifId = startNotifId;
+      const { startNotifIds } = await scheduleRoutineNotifications(r);
+      r.startNotifIds = startNotifIds;
       setRoutines((prev) => [r, ...prev]);
     },
     [userId],
@@ -265,8 +271,16 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const updateRoutine = useCallback(async (
     id: string, text: string, period: RoutinePeriod, startTime: RoutineTime, recurrenceDays?: number[],
   ) => {
+    // Cancel existing notifications before re-scheduling with new settings
+    const existing = routinesRef.current.find((r) => r.id === id);
+    if (existing) await cancelRoutineNotifications(existing);
+
+    const { startNotifIds } = await scheduleRoutineNotifications(
+      { id, text, completed: false, createdAt: new Date(), period, startTime, recurrenceDays },
+    );
+
     setRoutines((prev) =>
-      prev.map((r) => r.id === id ? { ...r, text, period, startTime, recurrenceDays } : r),
+      prev.map((r) => r.id === id ? { ...r, text, period, startTime, recurrenceDays, startNotifIds } : r),
     );
     setEditingRoutine(null);
     await supabase.from('routines').update({
@@ -614,7 +628,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                 Go Routine
               </Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
               <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -643,7 +657,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                 Go Routine
               </Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
               <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -668,7 +682,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
               <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
               <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -685,7 +699,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
               <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
+            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
               <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -696,6 +710,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             avatarUrl={profile.avatarUrl}
             scrollPadBottom={BOTTOM_NAV_H + 80}
             onLogout={onLogout}
+            onOpenSettings={() => setShowSettings(true)}
             onUpdateProfile={updateProfile}
           />
         </>
@@ -730,6 +745,24 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         onSave={updateRoutine}
       />
 
+      {/* ── Settings overlay ─────────────────────────── */}
+      {showSettings && (
+        <View style={[styles.settingsOverlay, { backgroundColor: colors.background }]}>
+          <View style={{ height: statusBarH + insets.top }} />
+          <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
+            <TouchableOpacity
+              style={[styles.gearBtn, { backgroundColor: colors.surface }]}
+              onPress={() => setShowSettings(false)}
+            >
+              <Ionicons name="arrow-back" size={s(20)} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={[styles.appName, { color: colors.text, fontSize: s(FontSize.md) }]}>Settings</Text>
+            <View style={{ width: s(36) }} />
+          </View>
+          <SettingsScreen scrollPadBottom={BOTTOM_NAV_H + 80} />
+        </View>
+      )}
+
       <AddCheckInModal
         visible={showCheckInModal || editingCheckIn !== null}
         editId={editingCheckIn?.id}
@@ -752,6 +785,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+
+  settingsOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 100,
+  },
 
   header: {
     flexDirection: 'row',

@@ -1,39 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Alert, Linking, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Routine, RoutineTime } from '../types/routine';
-
-const BATTERY_ASKED_KEY = '@goroutine_battery_asked';
-
-// Opens the system dialog that lets the user exempt this app from battery
-// optimization — required on Android for alarms to fire when the app is closed.
-export async function openBatteryOptimizationSettings(): Promise<void> {
-  if (Platform.OS !== 'android') return;
-  try {
-    await Linking.openURL(
-      'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS?package=com.goroutine.app',
-    );
-  } catch {
-    // Fallback: open general app settings
-    Linking.openSettings().catch(() => {});
-  }
-}
-
-// Show the battery optimization prompt once (tracks via AsyncStorage).
-export async function promptBatteryOptimizationIfNeeded(): Promise<void> {
-  if (Platform.OS !== 'android') return;
-  const asked = await AsyncStorage.getItem(BATTERY_ASKED_KEY).catch(() => null);
-  if (asked) return;
-  await AsyncStorage.setItem(BATTERY_ASKED_KEY, '1').catch(() => {});
-  Alert.alert(
-    'Keep Alarms Running',
-    'To receive Go Routine alarms even when the app is closed, please disable battery optimization for this app on the next screen.',
-    [
-      { text: 'Not Now', style: 'cancel' },
-      { text: 'Fix Now', onPress: openBatteryOptimizationSettings },
-    ],
-  );
-}
 
 // Register the handler synchronously at module load — before any notification
 // can arrive, so nothing is ever silently dropped.

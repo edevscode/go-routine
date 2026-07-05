@@ -8,7 +8,7 @@ import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
-import { promptBatteryOptimizationIfNeeded, requestPermissions, setupNotifications } from './utils/notifications';
+import { requestPermissions, setupNotifications } from './utils/notifications';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
 
@@ -41,9 +41,8 @@ function AppInner() {
   const [initialized, setInit]      = useState(false);
   const [authScreen, setAuthScreen] = useState<'login' | 'signup'>('login');
   useEffect(() => {
-    requestPermissions().then((granted) => {
+    requestPermissions().then(() => {
       setupNotifications();
-      if (granted) promptBatteryOptimizationIfNeeded();
     });
 
     supabase.auth.getSession().then(({ data: { session: s } }) => {

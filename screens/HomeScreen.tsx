@@ -23,6 +23,7 @@ import CalendarScreen from './CalendarScreen';
 import StatsScreen from './StatsScreen';
 import ProfileScreen from './ProfileScreen';
 import SettingsScreen from './SettingsScreen';
+import ResetPasswordScreen from './ResetPasswordScreen';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -74,6 +75,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   const [editingCheckIn, setEditingCheckIn]     = useState<CheckIn | null>(null);
   const [activeTab, setActiveTab]               = useState(0);
   const [showSettings, setShowSettings]         = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   const [openMenuId, setOpenMenuId]             = useState<string | null>(null);
   const fabScale = useRef(new Animated.Value(1)).current;
 
@@ -759,7 +761,21 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             <Text style={[styles.appName, { color: colors.text, fontSize: s(FontSize.md) }]}>Settings</Text>
             <View style={{ width: s(36) }} />
           </View>
-          <SettingsScreen scrollPadBottom={BOTTOM_NAV_H + 80} />
+          <SettingsScreen
+            scrollPadBottom={BOTTOM_NAV_H + 80}
+            onChangePassword={() => { setShowSettings(false); setShowChangePassword(true); }}
+          />
+        </View>
+      )}
+
+      {/* ── Change password overlay ──────────────────── */}
+      {showChangePassword && (
+        <View style={[styles.settingsOverlay, { backgroundColor: colors.background }]}>
+          <ResetPasswordScreen
+            title="Change Password"
+            onSuccess={() => setShowChangePassword(false)}
+            onBack={() => setShowChangePassword(false)}
+          />
         </View>
       )}
 

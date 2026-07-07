@@ -10,6 +10,8 @@ import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
+import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
+import ResetPasswordScreen from './screens/ResetPasswordScreen';
 import { requestPermissions, setupNotifications } from './utils/notifications';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
@@ -42,7 +44,8 @@ function AppInner() {
 
   const [session, setSession]       = useState<Session | null>(null);
   const [initialized, setInit]      = useState(false);
-  const [authScreen, setAuthScreen] = useState<'login' | 'signup'>('login');
+  const [authScreen, setAuthScreen] = useState<'login' | 'signup' | 'forgot'>('login');
+  const [showPasswordReset, setShowPasswordReset] = useState(false);
   const [banner, setBanner]         = useState<BannerPayload | null>(null);
   const listenerRef = useRef<Notifications.EventSubscription | null>(null);
 
@@ -68,14 +71,20 @@ function AppInner() {
       if (title || body) setBanner({ title, body });
     });
 
-    // Handle email confirmation deep link (goroutine://auth-callback#access_token=...&refresh_token=...)
+    // Handle deep links:
+    //   goroutine://auth-callback   → email confirmation (type=signup)
+    //   goroutine://reset-password  → password recovery  (type=recovery)
     function handleDeepLink({ url }: { url: string }) {
       const parsed = Linking.parse(url);
       const params = parsed.queryParams as Record<string, string> | null;
       const access_token  = params?.access_token;
       const refresh_token = params?.refresh_token;
+      const type          = params?.type;
       if (access_token && refresh_token) {
         supabase.auth.setSession({ access_token, refresh_token }).catch(() => {});
+        if (type === 'recovery') {
+          setShowPasswordReset(true);
+        }
       }
     }
 
@@ -112,8 +121,24 @@ function AppInner() {
         <HomeScreen userId={session.user.id} onLogout={handleLogout} />
       ) : authScreen === 'signup' ? (
         <SignUpScreen onGoLogin={() => setAuthScreen('login')} />
+      ) : authScreen === 'forgot' ? (
+        <ForgotPasswordScreen onBack={() => setAuthScreen('login')} />
       ) : (
-        <LoginScreen onGoSignUp={() => setAuthScreen('signup')} />
+        <LoginScreen
+          onGoSignUp={() => setAuthScreen('signup')}
+          onForgotPassword={() => setAuthScreen('forgot')}
+        />
+      )}
+
+      {/* Password reset overlay — shown after user taps the recovery email link */}
+      {showPasswordReset && (
+        <View style={StyleSheet.absoluteFill}>
+          <ResetPasswordScreen
+            title="Set New Password"
+            onSuccess={() => { setShowPasswordReset(false); setAuthScreen('login'); }}
+            onBack={() => setShowPasswordReset(false)}
+          />
+        </View>
       )}
 
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none">

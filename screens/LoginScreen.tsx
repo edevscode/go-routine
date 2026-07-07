@@ -20,9 +20,10 @@ import { FontSize, Radius, Spacing } from '../constants/theme';
 
 interface Props {
   onGoSignUp: () => void;
+  onForgotPassword: () => void;
 }
 
-export default function LoginScreen({ onGoSignUp }: Props) {
+export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
@@ -66,13 +67,8 @@ export default function LoginScreen({ onGoSignUp }: Props) {
     Alert.alert('Coming soon', 'Apple sign-in will be available in a future update.');
   }
 
-  async function handleForgot() {
-    if (!email.trim() || !email.includes('@')) {
-      Alert.alert('Reset Password', 'Enter your email address above first.');
-      return;
-    }
-    await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
-    Alert.alert('Reset Link Sent', 'Check your inbox for a password reset link.');
+  function handleForgot() {
+    onForgotPassword();
   }
 
   return (

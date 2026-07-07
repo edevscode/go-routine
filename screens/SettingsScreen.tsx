@@ -18,6 +18,7 @@ import { type ThemePreference } from '../contexts/ThemeContext';
 
 interface Props {
   scrollPadBottom: number;
+  onChangePassword: () => void;
 }
 
 function fmtTime(h: number, m: number): string {
@@ -26,7 +27,7 @@ function fmtTime(h: number, m: number): string {
   return `${String(hh).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
 }
 
-export default function SettingsScreen({ scrollPadBottom }: Props) {
+export default function SettingsScreen({ scrollPadBottom, onChangePassword }: Props) {
   const { colors, preference, setPreference } = useColorScheme();
   const { s } = useScale();
 
@@ -156,6 +157,13 @@ export default function SettingsScreen({ scrollPadBottom }: Props) {
       {/* ── Data & Account ───────────────────────────── */}
       <SectionHeader title="DATA & ACCOUNT" />
       <View style={[styles.card, { backgroundColor: colors.surface }]}>
+        <SettingsRow
+          icon="key-outline"
+          label="Change Password"
+          sub="Update your account password"
+          right={<Ionicons name="chevron-forward" size={s(18)} color={colors.textMuted} />}
+          onPress={onChangePassword}
+        />
         <SettingsRow
           icon="cloud-upload-outline"
           label="Cloud Sync"

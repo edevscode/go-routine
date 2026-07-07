@@ -59,8 +59,13 @@ function AppInner() {
       setInit(true);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        // Recovery link clicked — show reset screen, don't navigate to HomeScreen
+        setShowPasswordReset(true);
+      } else {
+        setSession(s);
+      }
     });
 
     // Show in-app banner when a notification arrives while the app is open.
@@ -71,20 +76,14 @@ function AppInner() {
       if (title || body) setBanner({ title, body });
     });
 
-    // Handle deep links:
-    //   goroutine://auth-callback   → email confirmation (type=signup)
-    //   goroutine://reset-password  → password recovery  (type=recovery)
-    function handleDeepLink({ url }: { url: string }) {
+    // Handle deep links for email confirmation and password recovery.
+    // Supabase v2 uses PKCE by default — tokens arrive as ?code= query param,
+    // not as #fragment. exchangeCodeForSession handles both.
+    async function handleDeepLink({ url }: { url: string }) {
       const parsed = Linking.parse(url);
-      const params = parsed.queryParams as Record<string, string> | null;
-      const access_token  = params?.access_token;
-      const refresh_token = params?.refresh_token;
-      const type          = params?.type;
-      if (access_token && refresh_token) {
-        supabase.auth.setSession({ access_token, refresh_token }).catch(() => {});
-        if (type === 'recovery') {
-          setShowPasswordReset(true);
-        }
+      const code = (parsed.queryParams as Record<string, string> | null)?.code;
+      if (code) {
+        await supabase.auth.exchangeCodeForSession(url).catch(() => {});
       }
     }
 

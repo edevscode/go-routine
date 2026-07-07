@@ -23,7 +23,7 @@ import CalendarScreen from './CalendarScreen';
 import StatsScreen from './StatsScreen';
 import ProfileScreen from './ProfileScreen';
 import SettingsScreen from './SettingsScreen';
-import ResetPasswordScreen from './ResetPasswordScreen';
+import ChangePasswordScreen from './ChangePasswordScreen';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -771,8 +771,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       {/* ── Change password overlay ──────────────────── */}
       {showChangePassword && (
         <View style={[styles.settingsOverlay, { backgroundColor: colors.background }]}>
-          <ResetPasswordScreen
-            title="Change Password"
+          <ChangePasswordScreen
             onSuccess={() => setShowChangePassword(false)}
             onBack={() => setShowChangePassword(false)}
           />

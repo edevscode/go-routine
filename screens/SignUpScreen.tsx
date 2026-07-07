@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -41,6 +41,45 @@ export default function SignUpScreen({ onGoLogin }: Props) {
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
 
+  // Email confirmation step
+  const [confirmed, setConfirmed]   = useState(false);
+  const [sentEmail, setSentEmail]   = useState('');
+  const [resending, setResending]   = useState(false);
+  const [resendMsg, setResendMsg]   = useState('');
+  const [cooldown, setCooldown]     = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  }, []);
+
+  function startCooldown() {
+    setCooldown(60);
+    timerRef.current = setInterval(() => {
+      setCooldown((c) => {
+        if (c <= 1) { clearInterval(timerRef.current!); return 0; }
+        return c - 1;
+      });
+    }, 1000);
+  }
+
+  async function handleResend() {
+    setResending(true);
+    setResendMsg('');
+    const { error: err } = await supabase.auth.resend({
+      type: 'signup',
+      email: sentEmail,
+      options: { emailRedirectTo: 'goroutine://auth-callback' },
+    });
+    setResending(false);
+    if (err) {
+      setResendMsg('Could not resend. Try again later.');
+    } else {
+      setResendMsg('Confirmation email resent!');
+      startCooldown();
+    }
+  }
+
   const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
 
   async function handleCreate() {
@@ -64,12 +103,9 @@ export default function SignUpScreen({ onGoLogin }: Props) {
     if (err) { setError(err.message); return; }
 
     if (!data.session) {
-      // Supabase project has email confirmation enabled
-      Alert.alert(
-        'Check your email',
-        'We sent a confirmation link to your inbox. Verify it to continue.',
-        [{ text: 'OK', onPress: onGoLogin }],
-      );
+      setSentEmail(email.trim().toLowerCase());
+      setConfirmed(true);
+      startCooldown();
     }
     // If session exists, App.tsx onAuthStateChange fires → HomeScreen shown automatically
   }
@@ -80,6 +116,62 @@ export default function SignUpScreen({ onGoLogin }: Props) {
 
   function handlePrivacy() {
     Alert.alert('Privacy Policy', 'Privacy policy will be available in a future update.');
+  }
+
+  if (confirmed) {
+    return (
+      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+        <View style={styles.confirmWrap}>
+          <View style={[styles.confirmIconBox, { backgroundColor: colors.primaryLight }]}>
+            <Ionicons name="mail" size={s(40)} color={colors.primary} />
+          </View>
+
+          <Text style={[styles.confirmTitle, { color: colors.text, fontSize: s(FontSize.xxl) }]}>
+            Check your inbox
+          </Text>
+          <Text style={[styles.confirmSub, { color: colors.textMuted, fontSize: s(FontSize.base) }]}>
+            We sent a confirmation link to
+          </Text>
+          <Text style={[styles.confirmEmail, { color: colors.text, fontSize: s(FontSize.base) }]}>
+            {sentEmail}
+          </Text>
+          <Text style={[styles.confirmHint, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
+            Click the link in the email to activate your account. Check your spam folder if you don't see it.
+          </Text>
+
+          {!!resendMsg && (
+            <Text style={[
+              styles.resendMsg,
+              { color: resendMsg.includes('resent') ? colors.success ?? colors.primary : colors.danger,
+                fontSize: s(FontSize.sm) },
+            ]}>
+              {resendMsg}
+            </Text>
+          )}
+
+          <TouchableOpacity
+            style={[
+              styles.resendBtn,
+              { borderColor: colors.primary, opacity: cooldown > 0 || resending ? 0.5 : 1 },
+            ]}
+            onPress={handleResend}
+            disabled={cooldown > 0 || resending}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="refresh-outline" size={s(16)} color={colors.primary} />
+            <Text style={[styles.resendBtnText, { color: colors.primary, fontSize: s(FontSize.base) }]}>
+              {resending ? 'Resending…' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend email'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={onGoLogin} activeOpacity={0.7}>
+            <Text style={[styles.backToLogin, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
+              Back to Login
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
   }
 
   return (
@@ -293,4 +385,38 @@ const styles = StyleSheet.create({
   featureItem: { alignItems: 'center', gap: Spacing.xs },
   featureIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   featureLabel: { fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' as const },
+
+  // Confirmation step
+  confirmWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xl,
+    gap: Spacing.md,
+  },
+  confirmIconBox: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.sm,
+  },
+  confirmTitle:  { fontWeight: '800', letterSpacing: -0.5, textAlign: 'center' },
+  confirmSub:    { fontWeight: '400', textAlign: 'center' },
+  confirmEmail:  { fontWeight: '700', textAlign: 'center' },
+  confirmHint:   { fontWeight: '400', textAlign: 'center', lineHeight: 20, marginTop: -Spacing.xs },
+  resendMsg:     { fontWeight: '600', textAlign: 'center' },
+  resendBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    borderWidth: 1.5,
+    borderRadius: Radius.lg,
+    paddingVertical: Spacing.sm + 2,
+    paddingHorizontal: Spacing.lg,
+    marginTop: Spacing.xs,
+  },
+  resendBtnText: { fontWeight: '700' },
+  backToLogin:   { fontWeight: '500', marginTop: Spacing.sm, textDecorationLine: 'underline' },
 });

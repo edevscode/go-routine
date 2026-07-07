@@ -54,7 +54,10 @@ export default function SignUpScreen({ onGoLogin }: Props) {
     const { data, error: err } = await supabase.auth.signUp({
       email: email.trim().toLowerCase(),
       password,
-      options: { data: { name: name.trim() } },
+      options: {
+        data: { name: name.trim() },
+        emailRedirectTo: 'goroutine://auth-callback',
+      },
     });
     setLoading(false);
 

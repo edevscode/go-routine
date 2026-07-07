@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { type Session } from '@supabase/supabase-js';
 import * as Notifications from 'expo-notifications';
+import * as Linking from 'expo-linking';
 import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
@@ -67,9 +68,27 @@ function AppInner() {
       if (title || body) setBanner({ title, body });
     });
 
+    // Handle email confirmation deep link (goroutine://auth-callback#access_token=...&refresh_token=...)
+    function handleDeepLink({ url }: { url: string }) {
+      const parsed = Linking.parse(url);
+      const params = parsed.queryParams as Record<string, string> | null;
+      const access_token  = params?.access_token;
+      const refresh_token = params?.refresh_token;
+      if (access_token && refresh_token) {
+        supabase.auth.setSession({ access_token, refresh_token }).catch(() => {});
+      }
+    }
+
+    // Handle link if app was opened cold from the confirmation email
+    Linking.getInitialURL().then((url) => { if (url) handleDeepLink({ url }); });
+
+    // Handle link if app was already open
+    const linkSub = Linking.addEventListener('url', handleDeepLink);
+
     return () => {
       subscription.unsubscribe();
       listenerRef.current?.remove();
+      linkSub.remove();
     };
   }, []);
 

@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,6 +12,7 @@ import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type Routine, PERIODS } from '../types/routine';
 import { type CheckIn } from '../types/checkin';
+import ConfirmModal from '../components/ConfirmModal';
 
 interface Props {
   routines: Routine[];
@@ -155,37 +154,13 @@ export default function CalendarScreen({
   return (
     <>
       {/* ── Delete confirmation modal ─────────────────────── */}
-      <Modal visible={deleteTarget !== null} transparent animationType="fade" onRequestClose={() => setDeleteTarget(null)}>
-        <Pressable style={styles.modalOverlay} onPress={() => setDeleteTarget(null)}>
-          <Pressable style={[styles.modalCard, { backgroundColor: colors.surface }]} onPress={() => {}}>
-            <View style={[styles.modalIconWrap, { backgroundColor: '#FEE2E2' }]}>
-              <Ionicons name="trash-outline" size={s(30)} color="#EF4444" />
-            </View>
-            <Text style={[styles.modalTitle, { color: colors.text, fontSize: s(FontSize.lg) }]}>
-              Delete {deleteTarget?.type === 'habit' ? 'Habit' : 'Routine'}?
-            </Text>
-            <View style={[styles.modalPill, { backgroundColor: deleteTarget?.color ? deleteTarget.color + '22' : colors.primaryLight }]}>
-              {deleteTarget?.icon && (
-                <Ionicons name={deleteTarget.icon as keyof typeof Ionicons.glyphMap} size={s(13)} color={deleteTarget.color ?? colors.primary} />
-              )}
-              <Text style={[styles.modalPillText, { color: deleteTarget?.color ?? colors.primary, fontSize: s(FontSize.xs) }]} numberOfLines={1}>
-                {deleteTarget?.name}
-              </Text>
-            </View>
-            <Text style={[styles.modalBody, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-              This will permanently remove it and all its history.
-            </Text>
-            <View style={styles.modalBtns}>
-              <TouchableOpacity style={[styles.modalCancelBtn, { backgroundColor: colors.surfaceAlt }]} onPress={() => setDeleteTarget(null)}>
-                <Text style={[styles.modalCancelText, { color: colors.text, fontSize: s(FontSize.base) }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.modalDeleteBtn} onPress={confirmDelete}>
-                <Text style={[styles.modalDeleteText, { fontSize: s(FontSize.base) }]}>Delete</Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <ConfirmModal
+        visible={deleteTarget !== null}
+        title={`Delete ${deleteTarget?.type === 'habit' ? 'Habit' : 'Routine'}`}
+        description={`Delete "${deleteTarget?.name}" and all its history? This can't be undone.`}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+      />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -474,17 +449,4 @@ const styles = StyleSheet.create({
 
   emptyAch: { alignItems: 'center', paddingVertical: Spacing.xxl, gap: Spacing.sm },
   emptyText: { fontWeight: '400', textAlign: 'center' },
-
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: Spacing.xl },
-  modalCard: { width: '100%', borderRadius: Radius.xl + 4, padding: Spacing.xl, alignItems: 'center', gap: Spacing.md, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.18, shadowRadius: 24, elevation: 16 },
-  modalIconWrap: { width: 68, height: 68, borderRadius: 34, alignItems: 'center', justifyContent: 'center' },
-  modalTitle: { fontWeight: '800', letterSpacing: -0.3, textAlign: 'center' },
-  modalPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs + 2, borderRadius: Radius.full },
-  modalPillText: { fontWeight: '700', maxWidth: 200 },
-  modalBody: { textAlign: 'center', lineHeight: 20, fontWeight: '400' },
-  modalBtns: { flexDirection: 'row', gap: Spacing.sm, width: '100%', marginTop: Spacing.xs },
-  modalCancelBtn: { flex: 1, borderRadius: Radius.lg, paddingVertical: Spacing.md, alignItems: 'center' },
-  modalCancelText: { fontWeight: '700' },
-  modalDeleteBtn: { flex: 1, borderRadius: Radius.lg, paddingVertical: Spacing.md, alignItems: 'center', backgroundColor: '#EF4444' },
-  modalDeleteText: { color: '#fff', fontWeight: '800' },
 });

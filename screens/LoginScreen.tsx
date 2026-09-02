@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -13,7 +14,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 import { supabase } from '../lib/supabase';
+import { completeAuthFromUrl } from '../utils/authLink';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -33,6 +37,7 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
   const [showPass, setShowPass] = useState(false);
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
 
@@ -59,8 +64,29 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
     // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
   }
 
-  function handleGoogle() {
-    Alert.alert('Coming soon', 'Google sign-in will be available in a future update.');
+  async function handleGoogle() {
+    setError('');
+    setGoogleLoading(true);
+    try {
+      const redirectTo = Linking.createURL('auth-callback');
+      const { data, error: err } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      if (err || !data?.url) {
+        setError(err?.message ?? 'Could not start Google sign-in.');
+        return;
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type !== 'success' || !result.url) return;
+
+      const { session } = await completeAuthFromUrl(result.url);
+      if (!session) setError('Google sign-in failed. Please try again.');
+      // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
+    } finally {
+      setGoogleLoading(false);
+    }
   }
 
   function handleApple() {
@@ -98,10 +124,9 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
             {/* Email */}
             <Text style={[styles.label, { color: colors.text, fontSize: s(FontSize.sm) }]}>Email Address</Text>
             <View style={[styles.inputRow, { borderColor: colors.border, backgroundColor: colors.surfaceAlt }]}>
-              <Ionicons name="mail-outline" size={s(18)} color={colors.textMuted} style={styles.inputIcon} />
               <TextInput
                 style={[styles.input, { color: colors.text, fontSize: s(FontSize.base) }]}
-                placeholder="name@example.com"
+                placeholder="Email"
                 placeholderTextColor={colors.textMuted}
                 value={email}
                 onChangeText={(t) => { setEmail(t); setError(''); }}
@@ -146,9 +171,14 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
               activeOpacity={0.85}
               disabled={loading}
             >
-              <Text style={[styles.signInText, { fontSize: s(FontSize.md) }]}>
-                {loading ? 'Signing in…' : 'Sign In  →'}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: s(Spacing.xs) }}>
+                <Text style={[styles.signInText, { fontSize: s(FontSize.md) }]}>
+                  {loading ? 'Signing in…' : 'Sign In'}
+                </Text>
+                {!loading && (
+                  <Ionicons name="arrow-forward" size={s(18)} color="#fff" />
+                )}
+              </View>
             </TouchableOpacity>
 
             {/* Divider */}
@@ -163,12 +193,19 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
             {/* Social buttons */}
             <View style={styles.socialRow}>
               <TouchableOpacity
-                style={[styles.socialBtn, { borderColor: colors.border }]}
+                style={[styles.socialBtn, { borderColor: colors.border, opacity: googleLoading ? 0.6 : 1 }]}
                 onPress={handleGoogle}
                 activeOpacity={0.8}
+                disabled={googleLoading}
               >
-                <Text style={styles.socialIcon}>G</Text>
-                <Text style={[styles.socialText, { color: colors.text, fontSize: s(FontSize.base) }]}>Google</Text>
+                {googleLoading ? (
+                  <ActivityIndicator size="small" color={colors.text} />
+                ) : (
+                  <Text style={styles.socialIcon}>G</Text>
+                )}
+                <Text style={[styles.socialText, { color: colors.text, fontSize: s(FontSize.base) }]}>
+                  {googleLoading ? 'Connecting…' : 'Google'}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.socialBtn, { borderColor: colors.border }]}

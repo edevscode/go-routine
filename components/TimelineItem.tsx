@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
   Animated,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -13,6 +12,7 @@ import { PERIODS, type Routine } from '../types/routine';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
+import ConfirmModal from './ConfirmModal';
 
 interface Props {
   routine: Routine;
@@ -78,65 +78,13 @@ export default function TimelineItem({ routine, isFirst, isLast, onToggle, onEdi
 
   return (
     <>
-      {/* ── Delete Confirmation Modal ─────────────────────────────── */}
-      <Modal
+      <ConfirmModal
         visible={showDeleteModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDeleteModal(false)}
-        statusBarTranslucent
-      >
-        <View style={styles.overlay}>
-          <TouchableWithoutFeedback onPress={() => setShowDeleteModal(false)}>
-            <View style={StyleSheet.absoluteFill} />
-          </TouchableWithoutFeedback>
-
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <View style={styles.modalIconWrap}>
-              <View style={styles.modalIconBg}>
-                <Ionicons name="trash-outline" size={s(28)} color="#EF4444" />
-              </View>
-            </View>
-
-            <Text style={[styles.modalTitle, { color: colors.text, fontSize: s(FontSize.xl) }]}>
-              Delete Routine
-            </Text>
-
-            <View style={[styles.routinePill, { backgroundColor: colors.primaryLight }]}>
-              <Ionicons
-                name={(period?.icon ?? 'list-outline') as keyof typeof Ionicons.glyphMap}
-                size={s(13)}
-                color={colors.primary}
-              />
-              <Text style={[styles.routinePillText, { color: colors.primary, fontSize: s(FontSize.sm) }]} numberOfLines={1}>
-                {routine.text}
-              </Text>
-            </View>
-
-            <Text style={[styles.modalDesc, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-              This will permanently remove this routine and all its completion history. This action cannot be undone.
-            </Text>
-
-            <View style={styles.btnRow}>
-              <TouchableOpacity
-                style={[styles.cancelBtn, { borderColor: colors.border, backgroundColor: colors.background }]}
-                onPress={() => setShowDeleteModal(false)}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.cancelBtnText, { color: colors.text, fontSize: s(FontSize.base) }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.deleteBtn}
-                onPress={handleDeleteConfirm}
-                activeOpacity={0.85}
-              >
-                <Ionicons name="trash-outline" size={s(16)} color="#fff" />
-                <Text style={[styles.deleteBtnText, { fontSize: s(FontSize.base) }]}>Delete</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        title="Delete Routine"
+        description={`Delete "${routine.text}" and all its completion history? This can't be undone.`}
+        onCancel={() => setShowDeleteModal(false)}
+        onConfirm={handleDeleteConfirm}
+      />
 
       {/* ── Timeline Row ─────────────────────────────────────────── */}
       <Animated.View style={[styles.row, { transform: [{ scale: scaleAnim }], opacity: opacityAnim, zIndex: menuOpen ? 20 : 1 }]}>
@@ -253,64 +201,6 @@ export default function TimelineItem({ routine, isFirst, isLast, onToggle, onEdi
 }
 
 const styles = StyleSheet.create({
-  /* ── Delete modal ── */
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 32,
-  },
-  modalCard: {
-    width: '100%',
-    borderRadius: 24,
-    paddingHorizontal: Spacing.lg + 4,
-    paddingBottom: Spacing.lg + 4,
-    paddingTop: Spacing.lg,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 20 },
-    shadowOpacity: 0.25,
-    shadowRadius: 40,
-    elevation: 24,
-    gap: Spacing.sm,
-  },
-  modalIconWrap: { marginBottom: Spacing.xs },
-  modalIconBg: {
-    width: 68, height: 68, borderRadius: 34,
-    backgroundColor: '#FEE2E2',
-    alignItems: 'center', justifyContent: 'center',
-  },
-  modalTitle: { fontWeight: '800', letterSpacing: -0.5, textAlign: 'center' },
-  routinePill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    borderRadius: 99, paddingHorizontal: 14, paddingVertical: 6,
-    maxWidth: '90%',
-  },
-  routinePillText: { fontWeight: '700', flexShrink: 1 },
-  modalDesc: {
-    textAlign: 'center', lineHeight: 22, fontWeight: '400',
-    marginTop: Spacing.xs, marginBottom: Spacing.sm, opacity: 0.8,
-  },
-  btnRow: { flexDirection: 'row', gap: Spacing.sm, width: '100%', marginTop: Spacing.xs },
-  cancelBtn: {
-    flex: 1, borderRadius: Radius.lg, borderWidth: 1.5,
-    paddingVertical: 14, alignItems: 'center',
-  },
-  cancelBtnText: { fontWeight: '700' },
-  deleteBtn: {
-    flex: 1, borderRadius: Radius.lg,
-    backgroundColor: '#EF4444',
-    paddingVertical: 14,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    shadowColor: '#EF4444',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  deleteBtnText: { color: '#fff', fontWeight: '800', letterSpacing: 0.2 },
-
   /* ── Timeline row ── */
   row: { flexDirection: 'row' },
   timelineCol: { width: 24, alignItems: 'center' },

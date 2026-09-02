@@ -123,9 +123,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
           .map((c) => c.completed_date as string),
       }));
       setRoutines(loadedRoutines);
-      // Reschedule here using the local array — calling this in .then() would
-      // use a stale ref since React state hasn't committed yet at that point.
-      rescheduleAllRoutines(loadedRoutines);
 
       // ── Load check-ins with 30-day log history ───────────────
       const { data: ciRows } = await supabase
@@ -151,7 +148,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         logCounts.set(key, (logCounts.get(key) ?? 0) + 1);
       });
 
-      setCheckIns((ciRows ?? []).map((ci) => {
+      const loadedCheckIns = (ciRows ?? []).map((ci) => {
         const todayCount = logCounts.get(`${ci.id as string}::${today}`) ?? 0;
         const target     = ci.target_count as number;
         const completionHistory: string[] = [];
@@ -174,7 +171,11 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
           completionHistory,
           createdAt:      new Date(ci.created_at as string),
         };
-      }));
+      });
+
+      setCheckIns(loadedCheckIns);
+      // Reschedule all routine and check-in alarms
+      rescheduleAllRoutines(loadedRoutines, loadedCheckIns);
 
       // Profile
       const { data: prof } = await supabase
@@ -438,9 +439,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             Go Routine
           </Text>
         </View>
-        <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]}>
-          <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
-        </TouchableOpacity>
       </View>
     </>
   );
@@ -473,7 +471,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                   ? 'Add your first routine below.'
                   : remaining === 0
                   ? 'All done! Great work today 🎉'
-                  : `${remaining} habit${remaining !== 1 ? 's' : ''} remaining for peak focus.`}
+                  : `${remaining} habit${remaining !== 1 ? 's' : ''} remaining today.`}
               </Text>
             </View>
 
@@ -630,9 +628,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                 Go Routine
               </Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
-              <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
-            </TouchableOpacity>
           </View>
           <HabitsScreen
             checkIns={checkIns}
@@ -659,9 +654,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
                 Go Routine
               </Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
-              <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
-            </TouchableOpacity>
           </View>
           <CalendarScreen
             routines={routines}
@@ -684,9 +676,6 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
               <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
-              <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
-            </TouchableOpacity>
           </View>
           <StatsScreen routines={routines} scrollPadBottom={BOTTOM_NAV_H + 80} />
         </>
@@ -701,8 +690,12 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
               <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
             </View>
-            <TouchableOpacity style={[styles.gearBtn, { backgroundColor: colors.surface }]} onPress={() => setShowSettings(true)}>
-              <Ionicons name="settings-outline" size={s(20)} color={colors.textMuted} />
+            <TouchableOpacity
+              style={[styles.profileGearBtn, { backgroundColor: colors.primaryLight }]}
+              onPress={() => setShowSettings(true)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="settings-sharp" size={s(24)} color={colors.primary} />
             </TouchableOpacity>
           </View>
           <ProfileScreen
@@ -763,14 +756,14 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
           </View>
           <SettingsScreen
             scrollPadBottom={BOTTOM_NAV_H + 80}
-            onChangePassword={() => { setShowSettings(false); setShowChangePassword(true); }}
+            onChangePassword={() => setShowChangePassword(true)}
           />
         </View>
       )}
 
       {/* ── Change password overlay ──────────────────── */}
       {showChangePassword && (
-        <View style={[styles.settingsOverlay, { backgroundColor: colors.background }]}>
+        <View style={[styles.settingsOverlay, { backgroundColor: colors.background, zIndex: 110 }]}>
           <ChangePasswordScreen
             onSuccess={() => setShowChangePassword(false)}
             onBack={() => setShowChangePassword(false)}
@@ -819,6 +812,11 @@ const styles = StyleSheet.create({
     width: 36, height: 36, borderRadius: 18,
     alignItems: 'center', justifyContent: 'center',
     shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 4, elevation: 2,
+  },
+  profileGearBtn: {
+    width: 44, height: 44, borderRadius: 22,
+    alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 6, elevation: 3,
   },
 
   progressCard: {

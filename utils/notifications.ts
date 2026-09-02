@@ -1,39 +1,30 @@
 import * as Notifications from 'expo-notifications';
 import { Alert, Linking, Platform } from 'react-native';
 import type { Routine, RoutineTime } from '../types/routine';
+import type { CheckIn } from '../types/checkin';
 
-// Register the handler synchronously at module load — before any notification
-// can arrive, so nothing is ever silently dropped.
-//
-// shouldShowAlert: false — when the app is in the foreground we show our own
-// custom in-app banner (NotificationBanner) instead of the system heads-up,
-// which prevents a double-banner. When the app is in the background the system
-// always shows its own heads-up regardless of this flag.
-// shouldShowAlert: false → foreground is handled by the in-app banner in App.tsx.
-// Background/closed: system always shows its own heads-up regardless of this flag.
+// Register notification handler so notifications always fire system banners, sounds, and badges whether the app is open, in background, or closed.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowAlert: false,
+    shouldShowAlert: true,
     shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: false,
+    shouldSetBadge: true,
+    shouldShowBanner: true,
     shouldShowList: true,
   }),
 });
 
 export async function setupNotifications() {
   if (Platform.OS === 'android') {
-    for (const id of ['routine-alarm', 'routine-confirm']) {
-      await Notifications.deleteNotificationChannelAsync(id).catch(() => {});
-    }
-
     await Notifications.setNotificationChannelAsync('routine-alarm', {
       name: 'Routine Reminders',
-      importance: Notifications.AndroidImportance.HIGH,
+      importance: Notifications.AndroidImportance.MAX,
       enableVibrate: true,
       vibrationPattern: [0, 250, 150, 250],
       lightColor: '#5E5CE6',
       sound: 'default',
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+      bypassDnd: false,
     });
 
     await Notifications.setNotificationChannelAsync('routine-confirm', {
@@ -44,11 +35,23 @@ export async function setupNotifications() {
   }
 }
 
+// Guarantee channel creation at module import time
+setupNotifications().catch(() => {});
+
 export async function requestPermissions(): Promise<boolean> {
   const { status: existing } = await Notifications.getPermissionsAsync();
-  if (existing === 'granted') return true;
-  const { status } = await Notifications.requestPermissionsAsync();
-  return status === 'granted';
+  let finalStatus = existing;
+  if (existing !== 'granted') {
+    const { status } = await Notifications.requestPermissionsAsync({
+      ios: {
+        allowAlert: true,
+        allowBadge: true,
+        allowSound: true,
+      },
+    });
+    finalStatus = status;
+  }
+  return finalStatus === 'granted';
 }
 
 export function formatTime(t: RoutineTime): string {
@@ -58,15 +61,48 @@ export function formatTime(t: RoutineTime): string {
   return `${h}:${m} ${ampm}`;
 }
 
-// Convert app day encoding (Mon=0 … Sun=6) to Expo WEEKLY weekday (Sun=1 … Sat=7)
-function toExpoWeekday(d: number): number {
-  return (d + 2) % 7 || 7;
+export function getNextTriggerDate(
+  hour: number,
+  minute: number,
+  recurrenceDays?: number[],
+): Date {
+  const now = new Date();
+  const target = new Date();
+  target.setHours(hour, minute, 0, 0);
+
+  const everyDay = !recurrenceDays || recurrenceDays.length === 0;
+
+  if (everyDay) {
+    if (target.getTime() <= now.getTime()) {
+      target.setDate(target.getDate() + 1);
+    }
+    return target;
+  }
+
+  // App DOW: 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
+  const currentAppDow = (now.getDay() + 6) % 7;
+
+  if (recurrenceDays.includes(currentAppDow) && target.getTime() > now.getTime()) {
+    return target;
+  }
+
+  for (let i = 1; i <= 7; i++) {
+    const nextDate = new Date(now);
+    nextDate.setDate(now.getDate() + i);
+    const nextAppDow = (nextDate.getDay() + 6) % 7;
+    if (recurrenceDays.includes(nextAppDow)) {
+      nextDate.setHours(hour, minute, 0, 0);
+      return nextDate;
+    }
+  }
+
+  return target;
 }
 
 function promptExactAlarmPermission() {
   Alert.alert(
-    'Allow Exact Alarms',
-    'To make your routine alarms fire at the exact scheduled time, please enable "Alarms & Reminders" for Go Routine in your device settings.',
+    'Allow Scheduled Reminders',
+    'To make your routine reminders pop at the exact scheduled time, please enable "Alarms & Reminders" for Go Routine in your device settings.',
     [
       { text: 'Not Now', style: 'cancel' },
       {
@@ -85,6 +121,7 @@ export async function scheduleRoutineNotifications(
   routine: Routine,
   opts: { silent?: boolean } = {},
 ): Promise<{ startNotifIds: string[] }> {
+  await setupNotifications();
   const startNotifIds: string[] = [];
   if (!routine.startTime) return { startNotifIds };
 
@@ -92,37 +129,27 @@ export async function scheduleRoutineNotifications(
   const days = routine.recurrenceDays;
   const everyDay = !days || days.length === 0;
 
+  const targetDate = getNextTriggerDate(hour, minute, days);
+
   try {
-    if (everyDay) {
-      const id = await Notifications.scheduleNotificationAsync({
-        content: { title: '⏰ Time to start!', body: routine.text, sound: true },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.DAILY,
-          hour,
-          minute,
-          channelId: 'routine-alarm',
-        },
-      });
-      startNotifIds.push(id);
-    } else {
-      for (const d of days) {
-        const id = await Notifications.scheduleNotificationAsync({
-          content: { title: '⏰ Time to start!', body: routine.text, sound: true },
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-            weekday: toExpoWeekday(d),
-            hour,
-            minute,
-            channelId: 'routine-alarm',
-          },
-        });
-        startNotifIds.push(id);
-      }
-    }
+    const id = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `🔔 Reminder: ${routine.text}`,
+        body: `Time for your routine! Tap to mark it complete so you stay on track today.`,
+        sound: 'default',
+        priority: Notifications.AndroidNotificationPriority.MAX,
+        data: { routineId: routine.id },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: targetDate,
+        channelId: 'routine-alarm',
+      },
+    });
+    startNotifIds.push(id);
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     console.warn('[notifications] schedule failed:', msg);
-    // Android 12+: exact alarm permission not granted — tell the user
     if (Platform.OS === 'android' && msg.toLowerCase().includes('exact')) {
       promptExactAlarmPermission();
     }
@@ -132,8 +159,8 @@ export async function scheduleRoutineNotifications(
     const dayLabel = everyDay ? 'every day' : `${days!.length} day${days!.length > 1 ? 's' : ''} a week`;
     Notifications.scheduleNotificationAsync({
       content: {
-        title: '✅ Alarm set!',
-        body: `"${routine.text}" will ring at ${formatTime(routine.startTime)}, ${dayLabel}`,
+        title: '✅ Reminder set!',
+        body: `"${routine.text}" reminder scheduled for ${formatTime(routine.startTime)}, ${dayLabel}`,
         sound: true,
       },
       trigger: {
@@ -157,14 +184,25 @@ export async function cancelRoutineNotifications(routine: Routine) {
   );
 }
 
-// Called on app start: cancel everything and re-schedule all active routines.
-// Pass the routines array directly — do NOT read from a React ref here, because
-// state may not have been committed to the ref yet when this is called.
-export async function rescheduleAllRoutines(routines: Routine[]): Promise<void> {
+export async function rescheduleAllRoutines(routines: Routine[], checkIns: CheckIn[] = []): Promise<void> {
+  await setupNotifications();
   await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
   for (const r of routines) {
     if (r.startTime) {
       await scheduleRoutineNotifications(r, { silent: true });
+    }
+  }
+  for (const c of checkIns) {
+    if (c.reminderTime) {
+      const pseudoRoutine: Routine = {
+        id: c.id,
+        text: `${c.name}${c.description ? ` (${c.description})` : ''}`,
+        completed: false,
+        createdAt: c.createdAt,
+        startTime: c.reminderTime,
+        recurrenceDays: c.recurrenceDays,
+      };
+      await scheduleRoutineNotifications(pseudoRoutine, { silent: true });
     }
   }
 }

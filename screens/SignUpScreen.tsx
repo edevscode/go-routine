@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -13,7 +14,10 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
 import { supabase } from '../lib/supabase';
+import { completeAuthFromUrl } from '../utils/authLink';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -21,12 +25,6 @@ import { FontSize, Radius, Spacing } from '../constants/theme';
 interface Props {
   onGoLogin: () => void;
 }
-
-const FEATURES = [
-  { icon: 'flash' as const, color: '#22C55E', label: 'INSTANT START' },
-  { icon: 'shield-checkmark' as const, color: '#8B5CF6', label: 'ZEN PRIVACY' },
-  { icon: 'sparkles' as const, color: '#EC4899', label: 'AI GUIDED' },
-];
 
 export default function SignUpScreen({ onGoLogin }: Props) {
   const { colors } = useColorScheme();
@@ -40,6 +38,7 @@ export default function SignUpScreen({ onGoLogin }: Props) {
   const [agreed, setAgreed]     = useState(false);
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   // Email confirmation step
   const [confirmed, setConfirmed]   = useState(false);
@@ -108,6 +107,31 @@ export default function SignUpScreen({ onGoLogin }: Props) {
       startCooldown();
     }
     // If session exists, App.tsx onAuthStateChange fires → HomeScreen shown automatically
+  }
+
+  async function handleGoogle() {
+    setError('');
+    setGoogleLoading(true);
+    try {
+      const redirectTo = Linking.createURL('auth-callback');
+      const { data, error: err } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      if (err || !data?.url) {
+        setError(err?.message ?? 'Could not start Google sign-in.');
+        return;
+      }
+
+      const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+      if (result.type !== 'success' || !result.url) return;
+
+      const { session } = await completeAuthFromUrl(result.url);
+      if (!session) setError('Google sign-in failed. Please try again.');
+      // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
+    } finally {
+      setGoogleLoading(false);
+    }
   }
 
   function handleTerms() {
@@ -192,7 +216,7 @@ export default function SignUpScreen({ onGoLogin }: Props) {
             Join Go Routine
           </Text>
           <Text style={[styles.subheading, { color: colors.textMuted, fontSize: s(FontSize.base) }]}>
-            Begin your journey toward effortless{'\n'}discipline and daily clarity.
+            Track your daily routines, build habits,{'\n'}and boost your productivity.
           </Text>
 
           {/* ── Card ────────────────────────────────── */}
@@ -218,10 +242,9 @@ export default function SignUpScreen({ onGoLogin }: Props) {
             <View style={styles.fieldGroup}>
               <Text style={[styles.label, { color: colors.text, fontSize: s(FontSize.sm) }]}>Email Address</Text>
               <View style={[styles.inputRow, { backgroundColor: colors.surfaceAlt }]}>
-                <Ionicons name="mail-outline" size={s(18)} color={colors.textMuted} style={styles.icon} />
                 <TextInput
                   style={[styles.input, { color: colors.text, fontSize: s(FontSize.base) }]}
-                  placeholder="name@example.com"
+                  placeholder="Email"
                   placeholderTextColor={colors.textMuted}
                   value={email}
                   onChangeText={(t) => { setEmail(t); setError(''); }}
@@ -239,7 +262,7 @@ export default function SignUpScreen({ onGoLogin }: Props) {
                 <Ionicons name="lock-closed-outline" size={s(18)} color={colors.textMuted} style={styles.icon} />
                 <TextInput
                   style={[styles.input, { color: colors.text, fontSize: s(FontSize.base) }]}
-                  placeholder="Create a strong password"
+                  placeholder="Enter your password"
                   placeholderTextColor={colors.textMuted}
                   value={password}
                   onChangeText={(t) => { setPassword(t); setError(''); }}
@@ -295,6 +318,32 @@ export default function SignUpScreen({ onGoLogin }: Props) {
                 {loading ? 'Creating account…' : 'Create Account'}
               </Text>
             </TouchableOpacity>
+
+            {/* Divider */}
+            <View style={styles.dividerRow}>
+              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+              <Text style={[styles.dividerText, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+                OR CONTINUE WITH
+              </Text>
+              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+            </View>
+
+            {/* Google */}
+            <TouchableOpacity
+              style={[styles.socialBtn, { borderColor: colors.border, opacity: googleLoading ? 0.6 : 1 }]}
+              onPress={handleGoogle}
+              activeOpacity={0.8}
+              disabled={googleLoading}
+            >
+              {googleLoading ? (
+                <ActivityIndicator size="small" color={colors.text} />
+              ) : (
+                <Text style={styles.socialIcon}>G</Text>
+              )}
+              <Text style={[styles.socialText, { color: colors.text, fontSize: s(FontSize.base) }]}>
+                {googleLoading ? 'Connecting…' : 'Continue with Google'}
+              </Text>
+            </TouchableOpacity>
           </View>
 
           {/* ── Login link ──────────────────────────── */}
@@ -305,20 +354,6 @@ export default function SignUpScreen({ onGoLogin }: Props) {
             <TouchableOpacity onPress={onGoLogin}>
               <Text style={[styles.loginLink, { color: colors.primary, fontSize: s(FontSize.base) }]}>Log In</Text>
             </TouchableOpacity>
-          </View>
-
-          {/* ── Feature badges ──────────────────────── */}
-          <View style={styles.featuresRow}>
-            {FEATURES.map((f) => (
-              <View key={f.label} style={styles.featureItem}>
-                <View style={[styles.featureIcon, { backgroundColor: f.color + '18' }]}>
-                  <Ionicons name={f.icon} size={s(18)} color={f.color} />
-                </View>
-                <Text style={[styles.featureLabel, { color: colors.textMuted, fontSize: s(FontSize.xs - 1) }]}>
-                  {f.label}
-                </Text>
-              </View>
-            ))}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -345,6 +380,22 @@ const styles = StyleSheet.create({
     elevation: 5,
     marginBottom: Spacing.xl,
   },
+
+  dividerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginVertical: Spacing.md },
+  dividerLine: { flex: 1, height: 1 },
+  dividerText: { fontWeight: '600', letterSpacing: 0.8 },
+
+  socialBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.sm - 2,
+    borderWidth: 1.5,
+    borderRadius: Radius.lg,
+    paddingVertical: Spacing.md - 2,
+  },
+  socialIcon: { fontSize: 16, fontWeight: '700', color: '#4285F4' },
+  socialText: { fontWeight: '600' },
 
   fieldGroup: { marginBottom: Spacing.md },
   label: { fontWeight: '700', marginBottom: Spacing.xs + 2 },
@@ -377,14 +428,9 @@ const styles = StyleSheet.create({
   },
   createBtnText: { color: '#fff', fontWeight: '800', letterSpacing: 0.2 },
 
-  loginRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginBottom: Spacing.xl },
+  loginRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginBottom: Spacing.md },
   loginPrompt: { fontWeight: '400' },
   loginLink: { fontWeight: '800' },
-
-  featuresRow: { flexDirection: 'row', justifyContent: 'space-around', paddingBottom: Spacing.md },
-  featureItem: { alignItems: 'center', gap: Spacing.xs },
-  featureIcon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  featureLabel: { fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' as const },
 
   // Confirmation step
   confirmWrap: {

@@ -43,7 +43,7 @@ export default function RoutineItem({ routine, onToggle, onDelete }: Props) {
   const sub = routine.completed
     ? 'Completed'
     : routine.startTime
-    ? `Alarm at ${formatTime(routine.startTime)}`
+    ? `Reminder at ${formatTime(routine.startTime)}`
     : period?.label ?? 'Daily routine';
 
   return (

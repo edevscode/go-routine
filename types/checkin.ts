@@ -1,3 +1,5 @@
+import type { RoutineTime } from './routine';
+
 export interface CheckIn {
   id: string;
   name: string;
@@ -11,6 +13,8 @@ export interface CheckIn {
   completionHistory: string[]; // derived: dates where daily count >= targetCount
   createdAt: Date;
   recurrenceDays?: number[];  // 0=Mon…6=Sun; undefined/empty = every day
+  reminderTime?: RoutineTime;
+  startNotifIds?: string[];
 }
 
 export const CHECKIN_PRESETS = [

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -9,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
@@ -24,12 +26,15 @@ type Step = 'form' | 'otp';
 export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
+  const insets = useSafeAreaInsets();
+  const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
 
   const [step, setStep]           = useState<Step>('form');
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass]     = useState('');
   const [confirm, setConfirm]     = useState('');
   const [otp, setOtp]             = useState('');
+  const [userEmail, setUserEmail] = useState('');
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew]     = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -47,6 +52,7 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
     // 1. Get current user email
     const { data: { user } } = await supabase.auth.getUser();
     const email = user?.email ?? '';
+    setUserEmail(email);
 
     // 2. Verify current password
     const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password: currentPass });
@@ -56,11 +62,14 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
       return;
     }
 
-    // 3. Send OTP to email for re-authentication
-    const { error: reAuthErr } = await supabase.auth.reauthenticate();
+    // 3. Send a verifiable OTP to the user's email
+    const { error: otpErr } = await supabase.auth.signInWithOtp({
+      email,
+      options: { shouldCreateUser: false },
+    });
     setLoading(false);
 
-    if (reAuthErr) { setError(reAuthErr.message); return; }
+    if (otpErr) { setError(otpErr.message); return; }
     setStep('otp');
   }
 
@@ -69,10 +78,21 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
     if (!otp.trim()) { setError('Enter the OTP from your email.'); return; }
 
     setLoading(true);
-    const { error: updateErr } = await supabase.auth.updateUser({
-      password: newPass,
-      nonce: otp.trim(),
+
+    // Verify the OTP first — returns an error on wrong/expired code
+    const { error: verifyErr } = await supabase.auth.verifyOtp({
+      email: userEmail,
+      token: otp.trim(),
+      type: 'email',
     });
+    if (verifyErr) {
+      setLoading(false);
+      setError('Invalid or expired code. Please try again.');
+      return;
+    }
+
+    // OTP confirmed — safe to update the password
+    const { error: updateErr } = await supabase.auth.updateUser({ password: newPass });
     setLoading(false);
 
     if (updateErr) { setError(updateErr.message); return; }
@@ -114,13 +134,17 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <View style={styles.navRow}>
-        <TouchableOpacity onPress={step === 'otp' ? () => setStep('form') : onBack} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={s(22)} color={colors.text} />
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusBarH + insets.top }]}>
+      <View style={[styles.navRow, { paddingHorizontal: s(Spacing.md + 4) }]}>
+        <TouchableOpacity
+          onPress={step === 'otp' ? () => setStep('form') : onBack}
+          style={[styles.backBtn, { backgroundColor: colors.surface }]}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="arrow-back" size={s(20)} color={colors.text} />
         </TouchableOpacity>
         <Text style={[styles.navTitle, { color: colors.text, fontSize: s(FontSize.md) }]}>Change Password</Text>
-        <View style={{ width: s(36) }} />
+        <View style={{ width: s(36), height: s(36) }} />
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -233,12 +257,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
-    paddingBottom: Spacing.sm,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.md,
   },
-  backBtn: { padding: Spacing.xs },
-  navTitle: { fontWeight: '700' },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  navTitle: { fontWeight: '800', letterSpacing: -0.3 },
 
   body: { flex: 1, justifyContent: 'center', gap: Spacing.md },
 

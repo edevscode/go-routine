@@ -154,10 +154,9 @@ export default function ForgotPasswordScreen({ onBack }: Props) {
           </Text>
 
           <View style={[styles.inputRow, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
-            <Ionicons name="mail-outline" size={s(18)} color={colors.textMuted} style={{ marginRight: Spacing.sm }} />
             <TextInput
               style={[styles.input, { color: colors.text, fontSize: s(FontSize.base) }]}
-              placeholder="name@example.com"
+              placeholder="Email"
               placeholderTextColor={colors.textMuted}
               value={email}
               onChangeText={(t) => { setEmail(t); setError(''); }}

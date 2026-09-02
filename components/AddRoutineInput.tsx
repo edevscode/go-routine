@@ -178,18 +178,18 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
               />
             </View>
 
-            {/* Alarm time */}
-            <Text style={[styles.sectionLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>ALARM TIME</Text>
+            {/* Reminder time */}
+            <Text style={[styles.sectionLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>REMINDER TIME</Text>
             <TouchableOpacity
               style={[styles.alarmRow, { backgroundColor: colors.primaryLight }]}
               onPress={() => setShowPicker(true)}
               activeOpacity={0.75}
             >
               <View style={[styles.alarmIcon, { backgroundColor: colors.primary, width: s(38), height: s(38), borderRadius: s(Radius.md) }]}>
-                <Ionicons name="alarm-outline" size={s(18)} color="#fff" />
+                <Ionicons name="notifications-outline" size={s(18)} color="#fff" />
               </View>
               <View style={styles.alarmTextCol}>
-                <Text style={[styles.alarmLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>Rings daily at</Text>
+                <Text style={[styles.alarmLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>Remind me at</Text>
                 <Text style={[styles.alarmValue, { color: colors.primary, fontSize: s(FontSize.lg) }]}>{formatTime(alarmTime)}</Text>
               </View>
               <View style={[styles.periodPill, { backgroundColor: p.bg }]}>

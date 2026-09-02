@@ -56,7 +56,8 @@
           "photosPermission": "Allow Go Routine to access your photos to set a profile picture.",
           "cameraPermission": "Allow Go Routine to take a profile photo."
         }
-      ]
+      ],
+      "expo-web-browser"
     ]
   }
 }

@@ -80,7 +80,7 @@ function buildSmooth(pts: { x: number; y: number }[]): string {
   return d;
 }
 
-const LEVEL_TITLES = ['Beginner', 'Apprentice', 'Practitioner', 'Expert', 'Master', 'Zen Master'];
+const LEVEL_TITLES = ['Beginner', 'Apprentice', 'Practitioner', 'Expert', 'Master', 'Grandmaster'];
 function getLevelTitle(lv: number): string {
   return LEVEL_TITLES[Math.min(Math.floor((lv - 1) / 4), LEVEL_TITLES.length - 1)];
 }
@@ -143,21 +143,32 @@ export default function StatsScreen({ routines, scrollPadBottom }: Props) {
   const linePath = buildSmooth(pts);
   const areaPath = linePath + ` L ${pts[pts.length - 1].x} ${chartH} L ${pts[0].x} ${chartH} Z`;
 
-  // ── Consistency heatmap (13 weeks) ─────────────────────────────────────────
-  const WEEKS = 13;
+  // ── Daily Activity heatmap (12 weeks) ──────────────────────────────────────
+  const WEEKS = 12;
   const heatStart = new Date(today); heatStart.setDate(today.getDate() - WEEKS * 7 + 1);
   // align to Monday
   const hsDow = heatStart.getDay(); heatStart.setDate(heatStart.getDate() - (hsDow === 0 ? 6 : hsDow - 1));
-  const heatGrid: number[][] = []; // [week][dayOfWeek]
+  const heatGrid: { count: number; dateStr: string }[][] = []; // [week][dayOfWeek]
   for (let w = 0; w < WEEKS; w++) {
-    const col: number[] = [];
+    const col: { count: number; dateStr: string }[] = [];
     for (let d = 0; d < 7; d++) {
       const dt = new Date(heatStart); dt.setDate(heatStart.getDate() + w * 7 + d);
-      col.push(routines.filter((r) => (r.completionHistory ?? []).includes(toDs(dt))).length);
+      const ds = toDs(dt);
+      const cnt = routines.filter((r) => (r.completionHistory ?? []).includes(ds)).length;
+      col.push({ count: cnt, dateStr: ds });
     }
     heatGrid.push(col);
   }
-  const heatCellSize = Math.floor((width - outerPad - s(Spacing.sm) * (WEEKS - 1)) / WEEKS);
+
+  const activeDaysCount = useMemo(() => {
+    return heatGrid.flat().filter((c) => c.count > 0).length;
+  }, [heatGrid]);
+
+  const [selectedCell, setSelectedCell] = useState<{ dateStr: string; count: number } | null>(null);
+
+  const DAY_LABELS = ['Mon', '', 'Wed', '', 'Fri', '', 'Sun'];
+  const dayLabelWidth = s(28);
+  const heatCellSize = Math.floor((width - outerPad - dayLabelWidth - s(Spacing.sm) * (WEEKS - 1)) / WEEKS);
 
   function heatColor(count: number): string {
     if (count === 0) return HEATMAP_COLORS[0];
@@ -288,42 +299,93 @@ export default function StatsScreen({ routines, scrollPadBottom }: Props) {
         </View>
       </View>
 
-      {/* ── Consistency Map ────────────────────────────────── */}
+      {/* ── Daily Activity Grid ─────────────────────────────── */}
       <View style={[styles.sectionHeader, { marginTop: s(Spacing.sm) }]}>
-        <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl), lineHeight: undefined }]}>
-          Consistency Map
-        </Text>
-        <Text style={[{ color: colors.textMuted, fontSize: s(FontSize.xs) }]}>Last 3 Months</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.sectionTitle, { color: colors.text, fontSize: s(FontSize.xl), lineHeight: undefined }]}>
+            Daily Activity Grid
+          </Text>
+          <Text style={[{ color: colors.textMuted, fontSize: s(FontSize.xs), marginTop: 2 }]}>
+            Visual breakdown of your completed habits over the last 12 weeks
+          </Text>
+        </View>
       </View>
 
       <View style={[styles.card, { backgroundColor: colors.surface }]}>
-        {/* Heatmap grid: 7 rows × 13 cols */}
-        {Array.from({ length: 7 }, (_, day) => (
-          <View key={day} style={[styles.heatRow, { marginBottom: day < 6 ? 3 : 0 }]}>
-            {heatGrid.map((week, wi) => (
-              <View
-                key={wi}
-                style={{
-                  width: heatCellSize, height: heatCellSize,
-                  borderRadius: 3,
-                  backgroundColor: heatColor(week[day]),
-                  marginRight: wi < WEEKS - 1 ? 3 : 0,
-                }}
-              />
+        {/* Summary header */}
+        <View style={styles.heatSummaryRow}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: s(Spacing.xs) }}>
+            <Ionicons name="calendar-outline" size={s(16)} color={colors.primary} />
+            <Text style={{ color: colors.text, fontSize: s(FontSize.sm), fontWeight: '700' }}>
+              {activeDaysCount} Active Days
+            </Text>
+          </View>
+          <Text style={{ color: colors.textMuted, fontSize: s(FontSize.xs) }}>
+            Last 90 Days
+          </Text>
+        </View>
+
+        <View style={[styles.chartDivider, { backgroundColor: colors.border, marginVertical: s(Spacing.sm) }]} />
+
+        {/* Heatmap grid: 7 rows × 12 cols with Day Labels */}
+        <View style={{ flexDirection: 'row' }}>
+          {/* Day of Week Labels */}
+          <View style={{ width: dayLabelWidth, justifyContent: 'space-between', paddingVertical: 1 }}>
+            {DAY_LABELS.map((lbl, idx) => (
+              <Text key={idx} style={{ color: colors.textMuted, fontSize: s(10), fontWeight: '600', height: heatCellSize, lineHeight: heatCellSize }}>
+                {lbl}
+              </Text>
             ))}
           </View>
-        ))}
+
+          {/* Grid Columns */}
+          <View style={{ flex: 1 }}>
+            {Array.from({ length: 7 }, (_, day) => (
+              <View key={day} style={[styles.heatRow, { marginBottom: day < 6 ? 3 : 0 }]}>
+                {heatGrid.map((week, wi) => {
+                  const cell = week[day];
+                  const isSelected = selectedCell?.dateStr === cell.dateStr;
+                  return (
+                    <TouchableOpacity
+                      key={wi}
+                      onPress={() => setSelectedCell(cell)}
+                      activeOpacity={0.7}
+                      style={{
+                        width: heatCellSize, height: heatCellSize,
+                        borderRadius: 3,
+                        backgroundColor: heatColor(cell.count),
+                        marginRight: wi < WEEKS - 1 ? 3 : 0,
+                        borderWidth: isSelected ? 1.5 : 0,
+                        borderColor: isSelected ? colors.primary : 'transparent',
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        </View>
+
+        {/* Interactive Tooltip */}
+        <View style={[styles.heatTooltip, { backgroundColor: colors.surfaceAlt, marginTop: s(Spacing.md) }]}>
+          <Ionicons name="information-circle-outline" size={s(16)} color={colors.primary} />
+          <Text style={{ color: colors.textSecondary, fontSize: s(FontSize.xs), flex: 1, fontWeight: '500' }}>
+            {selectedCell
+              ? `${fmtShort(selectedCell.dateStr)}: ${selectedCell.count} habit${selectedCell.count !== 1 ? 's' : ''} completed`
+              : 'Tap any square to view habits completed on that date.'}
+          </Text>
+        </View>
 
         {/* Legend */}
-        <View style={styles.legendRow}>
+        <View style={[styles.legendRow, { marginTop: s(Spacing.sm) }]}>
           <Text style={[styles.legendLabel, { color: colors.textMuted, fontSize: s(FontSize.xs - 1) }]}>
-            Less
+            0 habits
           </Text>
           {HEATMAP_COLORS.map((c, i) => (
-            <View key={i} style={{ width: s(12), height: s(12), borderRadius: 2, backgroundColor: c, marginLeft: 3 }} />
+            <View key={i} style={{ width: s(12), height: s(12), borderRadius: 2, backgroundColor: c, marginHorizontal: 2 }} />
           ))}
           <Text style={[styles.legendLabel, { color: colors.textMuted, fontSize: s(FontSize.xs - 1), marginLeft: 4 }]}>
-            More
+            3+ habits / day
           </Text>
         </View>
       </View>
@@ -445,6 +507,14 @@ const styles = StyleSheet.create({
   chartStatVal: { fontWeight: '700' },
 
   heatRow: { flexDirection: 'row' },
+  heatSummaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  heatTooltip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    padding: Spacing.sm + 2,
+    borderRadius: Radius.md,
+  },
   legendRow: { flexDirection: 'row', alignItems: 'center', marginTop: Spacing.sm },
   legendLabel: { fontWeight: '500' },
 

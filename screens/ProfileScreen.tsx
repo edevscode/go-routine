@@ -19,6 +19,7 @@ import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type Routine } from '../types/routine';
+import ConfirmModal from '../components/ConfirmModal';
 
 interface Props {
   userId: string;
@@ -34,7 +35,7 @@ interface Props {
 const ACHIEVEMENTS = [
   { icon: 'star-outline'  as const, color: '#EF4444', bg: '#FEE2E2', name: '7 DAY\nSTREAK',  check: (b: number) => b >= 7  },
   { icon: 'flash-outline' as const, color: '#10B981', bg: '#D1FAE5', name: 'FOCUS\nMASTER',   check: (_: number, c: number) => c >= 5  },
-  { icon: 'body-outline'  as const, color: '#8B5CF6', bg: '#EDE9FE', name: 'ZEN\nPATH',       check: (_: number, __: number, r: number) => r >= 3 },
+  { icon: 'trophy-outline' as const, color: '#8B5CF6', bg: '#EDE9FE', name: 'HABIT\nHERO',     check: (_: number, __: number, r: number) => r >= 3 },
 ];
 
 function getAllDates(routines: Routine[]): Set<string> {
@@ -74,6 +75,7 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
   const [nameInput, setNameInput]           = useState(displayName);
   const [savingName, setSavingName]         = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
   const nameInputRef = useRef<TextInput>(null);
 
   // Keep nameInput in sync when displayName loads from server
@@ -286,31 +288,10 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
           })}
         </View>
 
-        {/* ── Settings link ──────────────────────────────── */}
-        <TouchableOpacity
-          style={[styles.settingsLink, { backgroundColor: colors.surface }]}
-          onPress={onOpenSettings}
-          activeOpacity={0.8}
-        >
-          <View style={[styles.settingsLinkIcon, { backgroundColor: colors.surfaceAlt }]}>
-            <Ionicons name="settings-outline" size={s(18)} color={colors.textSecondary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.settingsLinkLabel, { color: colors.text, fontSize: s(FontSize.base) }]}>Settings</Text>
-            <Text style={[styles.settingsLinkSub, { color: colors.textMuted, fontSize: s(FontSize.xs + 1) }]}>Appearance, notifications & more</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={s(18)} color={colors.textMuted} />
-        </TouchableOpacity>
-
         {/* ── Logout ─────────────────────────────────────── */}
         <TouchableOpacity
           style={[styles.logoutBtn, { backgroundColor: colors.dangerLight }]}
-          onPress={() =>
-            Alert.alert('Log Out', 'Are you sure you want to log out?', [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Log Out', style: 'destructive', onPress: onLogout },
-            ])
-          }
+          onPress={() => setShowLogoutModal(true)}
           activeOpacity={0.8}
         >
           <Ionicons name="log-out-outline" size={s(20)} color={colors.danger} />
@@ -318,6 +299,15 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
             Logout from Go Routine
           </Text>
         </TouchableOpacity>
+
+        <ConfirmModal
+          visible={showLogoutModal}
+          title="Log Out?"
+          description="Are you sure you want to log out of Go Routine?"
+          confirmLabel="Log Out"
+          onCancel={() => setShowLogoutModal(false)}
+          onConfirm={() => { setShowLogoutModal(false); onLogout(); }}
+        />
 
         <Text style={[styles.version, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
           Version 1.0.0 (Build 1)
@@ -377,15 +367,6 @@ const styles = StyleSheet.create({
   },
   achIcon: { alignItems: 'center', justifyContent: 'center' },
   achName: { fontWeight: '800', letterSpacing: 0.5, textAlign: 'center', lineHeight: 14 },
-
-  settingsLink: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    padding: Spacing.md, borderRadius: Radius.xl, marginBottom: Spacing.md,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 3,
-  },
-  settingsLinkIcon: { width: 38, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  settingsLinkLabel: { fontWeight: '700' },
-  settingsLinkSub:   { fontWeight: '400', marginTop: 1 },
 
   logoutBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',

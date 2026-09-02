@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { type Session } from '@supabase/supabase-js';
 import * as Notifications from 'expo-notifications';
 import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import { supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
 import LoginScreen from './screens/LoginScreen';
@@ -13,9 +14,14 @@ import SignUpScreen from './screens/SignUpScreen';
 import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
 import ResetPasswordScreen from './screens/ResetPasswordScreen';
 import { requestPermissions, setupNotifications } from './utils/notifications';
+import { completeAuthFromUrl } from './utils/authLink';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
 import NotificationBanner, { type BannerPayload } from './components/NotificationBanner';
+
+// Required once at app startup so expo-web-browser can resolve the promise
+// from openAuthSessionAsync (used by the Google sign-in flow) on web/some platforms.
+WebBrowser.maybeCompleteAuthSession();
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -60,11 +66,9 @@ function AppInner() {
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
+      if (s) setSession(s);
       if (event === 'PASSWORD_RECOVERY') {
-        // Recovery link clicked — show reset screen, don't navigate to HomeScreen
         setShowPasswordReset(true);
-      } else {
-        setSession(s);
       }
     });
 
@@ -76,22 +80,19 @@ function AppInner() {
       if (title || body) setBanner({ title, body });
     });
 
-    // Handle deep links for email confirmation and password recovery.
-    // Supabase v2 uses PKCE by default — tokens arrive as ?code= query param,
-    // not as #fragment. exchangeCodeForSession handles both.
-    async function handleDeepLink({ url }: { url: string }) {
-      const parsed = Linking.parse(url);
-      const code = (parsed.queryParams as Record<string, string> | null)?.code;
-      if (code) {
-        await supabase.auth.exchangeCodeForSession(url).catch(() => {});
-      }
+    // Handle deep links for email confirmation, Google sign-in, and password recovery.
+    async function handleDeepLink(url: string | null) {
+      if (!url) return;
+      const { session: s, isRecovery } = await completeAuthFromUrl(url);
+      if (s) setSession(s);
+      if (isRecovery) setShowPasswordReset(true);
     }
 
     // Handle link if app was opened cold from the confirmation email
-    Linking.getInitialURL().then((url) => { if (url) handleDeepLink({ url }); });
+    Linking.getInitialURL().then((url) => { if (url) handleDeepLink(url); });
 
     // Handle link if app was already open
-    const linkSub = Linking.addEventListener('url', handleDeepLink);
+    const linkSub = Linking.addEventListener('url', ({ url }) => { if (url) handleDeepLink(url); });
 
     return () => {
       subscription.unsubscribe();
@@ -101,7 +102,9 @@ function AppInner() {
   }, []);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    setSession(null);
+    setShowPasswordReset(false);
+    supabase.auth.signOut({ scope: 'local' }).catch(() => {});
   }
 
   if (!initialized) {
@@ -131,7 +134,7 @@ function AppInner() {
 
       {/* Password reset overlay — shown after user taps the recovery email link */}
       {showPasswordReset && (
-        <View style={StyleSheet.absoluteFill}>
+        <View style={[StyleSheet.absoluteFill, { zIndex: 999, elevation: 999 }]}>
           <ResetPasswordScreen
             title="Set New Password"
             onSuccess={() => { setShowPasswordReset(false); setAuthScreen('login'); }}

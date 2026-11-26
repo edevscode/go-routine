@@ -27,15 +27,29 @@ interface InitialValues {
   text: string;
   startTime?: RoutineTime;
   recurrenceDays?: number[];
+  alarmEnabled?: boolean;
 }
 
 interface Props {
   visible: boolean;
   onClose: () => void;
-  onAdd: (text: string, period?: RoutinePeriod, startTime?: RoutineTime, recurrenceDays?: number[]) => void;
+  onAdd: (
+    text: string,
+    period?: RoutinePeriod,
+    startTime?: RoutineTime,
+    recurrenceDays?: number[],
+    alarmEnabled?: boolean,
+  ) => void;
   editId?: string;
   initialValues?: InitialValues;
-  onSave?: (id: string, text: string, period: RoutinePeriod, startTime: RoutineTime, recurrenceDays?: number[]) => void;
+  onSave?: (
+    id: string,
+    text: string,
+    period: RoutinePeriod,
+    startTime: RoutineTime,
+    recurrenceDays?: number[],
+    alarmEnabled?: boolean,
+  ) => void;
 }
 
 function roundToNextHour(): RoutineTime {
@@ -60,15 +74,16 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
   const { height: screenH, s } = useScale();
   const isEdit = !!editId;
 
-  const sheetH = Math.max(340, Math.min(520, screenH * 0.62));
+  const sheetH = Math.max(410, Math.min(590, screenH * 0.72));
   const slideY          = useRef(new Animated.Value(sheetH)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
-  const [text, setText]                       = useState('');
-  const [alarmTime, setAlarmTime]             = useState<RoutineTime>(roundToNextHour());
-  const [showPicker, setShowPicker]           = useState(false);
-  const [recurrenceType, setRecurrenceType]   = useState<'daily' | 'custom'>('daily');
-  const [selectedDays, setSelectedDays]       = useState<number[]>([]);
+  const [text, setText]                     = useState('');
+  const [alarmTime, setAlarmTime]           = useState<RoutineTime>(roundToNextHour());
+  const [alarmEnabled, setAlarmEnabled]     = useState(true);
+  const [showPicker, setShowPicker]         = useState(false);
+  const [recurrenceType, setRecurrenceType] = useState<'daily' | 'custom'>('daily');
+  const [selectedDays, setSelectedDays]     = useState<number[]>([]);
   const inputRef = useRef<TextInput>(null);
 
   useEffect(() => {
@@ -76,6 +91,7 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
       if (isEdit && initialValues) {
         setText(initialValues.text);
         setAlarmTime(initialValues.startTime ?? roundToNextHour());
+        setAlarmEnabled(initialValues.alarmEnabled !== false);
         if (initialValues.recurrenceDays && initialValues.recurrenceDays.length > 0) {
           setRecurrenceType('custom');
           setSelectedDays(initialValues.recurrenceDays);
@@ -86,6 +102,7 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
       } else {
         setText('');
         setAlarmTime(roundToNextHour());
+        setAlarmEnabled(true);
         setRecurrenceType('daily');
         setSelectedDays([]);
       }
@@ -111,17 +128,19 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
   function handleSubmit() {
     const trimmed = text.trim();
     if (!trimmed) return;
+    if (recurrenceType === 'custom' && selectedDays.length === 0) return;
     const period = derivePeriod(alarmTime);
     const recurrenceDays = recurrenceType === 'custom' && selectedDays.length > 0
       ? [...selectedDays].sort()
       : undefined;
     if (isEdit && editId && onSave) {
-      onSave(editId, trimmed, period, alarmTime, recurrenceDays);
+      onSave(editId, trimmed, period, alarmTime, recurrenceDays, alarmEnabled);
     } else {
-      onAdd(trimmed, period, alarmTime, recurrenceDays);
+      onAdd(trimmed, period, alarmTime, recurrenceDays, alarmEnabled);
     }
     setText('');
     setAlarmTime(roundToNextHour());
+    setAlarmEnabled(true);
     setRecurrenceType('daily');
     setSelectedDays([]);
     Keyboard.dismiss();
@@ -129,19 +148,22 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
   }
 
   function handleClose() { Keyboard.dismiss(); onClose(); }
-  function onTimeChange(_: unknown, date?: Date) { setShowPicker(false); if (date) setAlarmTime(fromDate(date)); }
+  function onTimeChange(_: unknown, date?: Date) {
+    if (Platform.OS !== 'ios') setShowPicker(false);
+    if (date) setAlarmTime(fromDate(date));
+  }
 
-  const period   = derivePeriod(alarmTime);
-  const p        = PERIODS.find((x) => x.key === period)!;
+  const period    = derivePeriod(alarmTime);
+  const p         = PERIODS.find((x) => x.key === period)!;
   const canSubmit = text.trim().length > 0 && (recurrenceType === 'daily' || selectedDays.length > 0);
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={handleClose}>
-      <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
-      </Animated.View>
+    <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={handleClose}>
+      <KeyboardAvoidingView style={styles.kvWrapper} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
+        </Animated.View>
 
-      <KeyboardAvoidingView style={styles.kvWrapper} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} pointerEvents="box-none">
         <Animated.View style={[styles.sheet, { backgroundColor: colors.surface, transform: [{ translateY: slideY }], maxHeight: sheetH }]}>
           <View style={[styles.handle, { backgroundColor: colors.border }]} />
 
@@ -178,25 +200,74 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
               />
             </View>
 
-            {/* Reminder time */}
-            <Text style={[styles.sectionLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>REMINDER TIME</Text>
+            {/* Scheduled time */}
+            <Text style={[styles.sectionLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+              SCHEDULED TIME
+            </Text>
             <TouchableOpacity
               style={[styles.alarmRow, { backgroundColor: colors.primaryLight }]}
               onPress={() => setShowPicker(true)}
               activeOpacity={0.75}
             >
               <View style={[styles.alarmIcon, { backgroundColor: colors.primary, width: s(38), height: s(38), borderRadius: s(Radius.md) }]}>
-                <Ionicons name="notifications-outline" size={s(18)} color="#fff" />
+                <Ionicons name={alarmEnabled ? 'alarm-outline' : 'time-outline'} size={s(18)} color="#fff" />
               </View>
               <View style={styles.alarmTextCol}>
-                <Text style={[styles.alarmLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>Remind me at</Text>
-                <Text style={[styles.alarmValue, { color: colors.primary, fontSize: s(FontSize.lg) }]}>{formatTime(alarmTime)}</Text>
+                <Text style={[styles.alarmLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+                  {alarmEnabled ? 'Alarm rings at' : 'Scheduled at'}
+                </Text>
+                <Text style={[styles.alarmValue, { color: colors.primary, fontSize: s(FontSize.lg) }]}>
+                  {formatTime(alarmTime)}
+                </Text>
               </View>
               <View style={[styles.periodPill, { backgroundColor: p.bg }]}>
                 <Ionicons name={p.icon as keyof typeof Ionicons.glyphMap} size={s(12)} color={p.color} />
                 <Text style={[styles.periodPillText, { color: p.color, fontSize: s(FontSize.xs) }]}>{p.label}</Text>
               </View>
               <Ionicons name="chevron-forward" size={s(15)} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            {/* Optional Alarm Checkbox */}
+            <TouchableOpacity
+              style={[
+                styles.alarmCheckRow,
+                {
+                  backgroundColor: colors.surfaceAlt,
+                  borderColor: alarmEnabled ? colors.primary + '55' : colors.border,
+                },
+              ]}
+              onPress={() => setAlarmEnabled((v) => !v)}
+              activeOpacity={0.75}
+            >
+              <View
+                style={[
+                  styles.checkbox,
+                  {
+                    width: s(22),
+                    height: s(22),
+                    borderRadius: s(6),
+                    borderColor: alarmEnabled ? colors.primary : colors.textMuted,
+                    backgroundColor: alarmEnabled ? colors.primary : 'transparent',
+                  },
+                ]}
+              >
+                {alarmEnabled && <Ionicons name="checkmark" size={s(14)} color="#fff" />}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.alarmCheckTitle, { color: colors.text, fontSize: s(FontSize.sm + 1) }]}>
+                  Use Alarm
+                </Text>
+                <Text style={[styles.alarmCheckSub, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
+                  {alarmEnabled
+                    ? `Rings full-screen at ${formatTime(alarmTime)} until Snooze or Stop`
+                    : 'No alarm — appears on your timeline only'}
+                </Text>
+              </View>
+              <Ionicons
+                name={alarmEnabled ? 'notifications' : 'notifications-off-outline'}
+                size={s(18)}
+                color={alarmEnabled ? colors.primary : colors.textMuted}
+              />
             </TouchableOpacity>
 
             {/* Repeats */}
@@ -307,13 +378,31 @@ const styles = StyleSheet.create({
 
   sectionLabel: { fontWeight: '700', letterSpacing: 1, marginBottom: Spacing.sm },
 
-  alarmRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, borderRadius: Radius.lg, padding: Spacing.md, marginBottom: Spacing.lg },
+  alarmRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, borderRadius: Radius.lg, padding: Spacing.md, marginBottom: Spacing.sm },
   alarmIcon: { alignItems: 'center', justifyContent: 'center' },
   alarmTextCol: { flex: 1 },
   alarmLabel: { fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
   alarmValue: { fontWeight: '800', letterSpacing: -0.3, marginTop: 1 },
   periodPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs + 1, borderRadius: Radius.full },
   periodPillText: { fontWeight: '700' },
+
+  alarmCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm + 2,
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm + 4,
+    marginBottom: Spacing.md,
+  },
+  checkbox: {
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alarmCheckTitle: { fontWeight: '700' },
+  alarmCheckSub: { fontWeight: '400', marginTop: 1 },
 
   segmentRow: { flexDirection: 'row', borderRadius: Radius.lg, padding: 4, gap: 4, marginBottom: Spacing.md },
   segmentBtn: {

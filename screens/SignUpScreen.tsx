@@ -79,7 +79,9 @@ export default function SignUpScreen({ onGoLogin }: Props) {
     }
   }
 
-  const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const topPad = Platform.OS === 'android'
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
+    : insets.top;
 
   async function handleCreate() {
     setError('');
@@ -144,7 +146,7 @@ export default function SignUpScreen({ onGoLogin }: Props) {
 
   if (confirmed) {
     return (
-      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
         <View style={styles.confirmWrap}>
           <View style={[styles.confirmIconBox, { backgroundColor: colors.primaryLight }]}>
             <Ionicons name="mail" size={s(40)} color={colors.primary} />
@@ -199,7 +201,7 @@ export default function SignUpScreen({ onGoLogin }: Props) {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
           contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]}

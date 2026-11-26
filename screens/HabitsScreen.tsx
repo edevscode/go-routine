@@ -49,7 +49,10 @@ function getWeekRange(dates: Date[]): string {
   const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const first = dates[0];
   const last  = dates[6];
-  return `${months[first.getMonth()]} ${first.getDate()} – ${last.getDate()}`;
+  if (first.getMonth() === last.getMonth()) {
+    return `${months[first.getMonth()]} ${first.getDate()} – ${last.getDate()}`;
+  }
+  return `${months[first.getMonth()]} ${first.getDate()} – ${months[last.getMonth()]} ${last.getDate()}`;
 }
 
 export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, onEditCheckIn, onDeleteCheckIn, onAddPress }: Props) {
@@ -89,7 +92,6 @@ export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, 
   const maxDay = Math.max(1, ...weekCompletions);
 
   // ── Stats ─────────────────────────────────────────────────────────────────────
-  const totalLogs  = checkIns.reduce((sum, ci) => sum + ci.completionHistory.length, 0);
   const totalXP    = checkIns.reduce((sum, ci) => sum + ci.completionHistory.length * ci.xpPerLog, 0);
   const focusScore = totalXP;
   const level      = Math.floor(totalXP / 300) + 1;
@@ -214,7 +216,7 @@ export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, 
                 <Ionicons name="flash-outline" size={s(20)} color="#22C55E" />
               </View>
               <Text style={[styles.statLabel, { color: colors.textMuted, fontSize: s(FontSize.xs) }]}>
-                NEXT LEVEL
+                HABIT LEVEL
               </Text>
               <Text style={[styles.statValue, { color: colors.text, fontSize: s(FontSize.xxl) }]}>
                 Level {level}

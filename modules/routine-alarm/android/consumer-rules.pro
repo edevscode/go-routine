@@ -1,0 +1,2 @@
+-keep class expo.modules.notifications.service.delegates.FirebaseMessagingDelegate { *; }
+-keep class expo.modules.routinealarm.** { *; }

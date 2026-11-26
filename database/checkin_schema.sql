@@ -47,29 +47,52 @@ CREATE INDEX IF NOT EXISTS idx_checkin_logs_checkin_date
 CREATE INDEX IF NOT EXISTS idx_checkin_logs_user_date
   ON check_in_logs(user_id, logged_date DESC);
 
--- ── Trigger: auto-bump updated_at ─────────────────────────────
+-- ── Trigger: auto-bump updated_at & verify check_in ownership ─
 -- touch_updated_at() is already defined in schema.sql
 CREATE OR REPLACE TRIGGER trg_check_ins_updated_at
   BEFORE UPDATE ON check_ins
   FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
+CREATE OR REPLACE FUNCTION check_checkin_log_user_id()
+RETURNS TRIGGER LANGUAGE plpgsql
+SET search_path = public AS $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM check_ins
+    WHERE id = NEW.check_in_id AND user_id = NEW.user_id
+  ) THEN
+    RAISE EXCEPTION
+      'check_in_log.user_id (%) does not match check_in owner', NEW.user_id;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER trg_checkin_logs_check_user
+  BEFORE INSERT OR UPDATE ON check_in_logs
+  FOR EACH ROW EXECUTE FUNCTION check_checkin_log_user_id();
+
 -- ── RLS ──────────────────────────────────────────────────────
 ALTER TABLE check_ins     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE check_in_logs ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "check_ins: own rows" ON check_ins;
 CREATE POLICY "check_ins: own rows"
-  ON check_ins     FOR ALL USING (user_id = auth.uid());
+  ON check_ins     FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
+DROP POLICY IF EXISTS "check_in_logs: own rows" ON check_in_logs;
 CREATE POLICY "check_in_logs: own rows"
-  ON check_in_logs FOR ALL USING (user_id = auth.uid());
+  ON check_in_logs FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
 -- ── Grants ────────────────────────────────────────────────────
 GRANT SELECT, INSERT, UPDATE, DELETE ON check_ins     TO authenticated;
 GRANT SELECT, INSERT, DELETE         ON check_in_logs TO authenticated;
 
--- ── View: today's count per check-in per user ─────────────────
-CREATE OR REPLACE VIEW todays_checkin_counts AS
+-- ── View: today's count per check-in per user (security_invoker) ─
+CREATE OR REPLACE VIEW todays_checkin_counts
+WITH (security_invoker = true) AS
 SELECT check_in_id, user_id, COUNT(*) AS count
 FROM   check_in_logs
-WHERE  logged_date = CURRENT_DATE
+WHERE  user_id = auth.uid()
+  AND  logged_date = CURRENT_DATE
 GROUP  BY check_in_id, user_id;

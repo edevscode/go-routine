@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -26,7 +26,16 @@ export default function ResetPasswordScreen({ onSuccess, onBack, title = 'Set Ne
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
-  const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const topPad = Platform.OS === 'android'
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
+    : insets.top;
+  const doneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (doneTimerRef.current) clearTimeout(doneTimerRef.current);
+    };
+  }, []);
 
   const [password, setPassword]     = useState('');
   const [confirm, setConfirm]       = useState('');
@@ -47,11 +56,11 @@ export default function ResetPasswordScreen({ onSuccess, onBack, title = 'Set Ne
 
     if (err) { setError(err.message); return; }
     setSuccess(true);
-    setTimeout(onSuccess, 1500);
+    doneTimerRef.current = setTimeout(onSuccess, 1500);
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
       {onBack && (
         <TouchableOpacity style={[styles.backBtn, { marginLeft: s(Spacing.lg) }]} onPress={onBack}>
           <Ionicons name="arrow-back" size={s(22)} color={colors.text} />

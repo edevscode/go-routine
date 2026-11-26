@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
+  AppState,
+  BackHandler,
   Image,
   Platform,
   ScrollView,
@@ -11,6 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as Notifications from 'expo-notifications';
 import { supabase } from '../lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +33,16 @@ import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { PERIODS, type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import { type CheckIn } from '../types/checkin';
-import { cancelRoutineNotifications, rescheduleAllRoutines, scheduleRoutineNotifications } from '../utils/notifications';
+import {
+  cancelLocalHabitNudges,
+  cancelRoutineNotifications,
+  dismissPresentedNotificationsForRoutine,
+  ensureUserProfile,
+  rescheduleAllRoutines,
+  routineSnoozeId,
+  scheduleLocalHabitNudgesOnBackground,
+  scheduleRoutineNotifications,
+} from '../utils/notifications';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const AVATAR = require('../assets/icon.png') as number;
@@ -59,16 +72,36 @@ function isScheduledToday(recurrenceDays?: number[]): boolean {
   return recurrenceDays.includes(ourDow);
 }
 
-interface HomeProps { userId: string; onLogout: () => void }
+interface HomeProps {
+  userId: string;
+  onLogout: () => void;
+  completedRoutineSignal?: { routineIds: string[]; seq: number } | null;
+  focusTabSignal?: { tab: number; seq: number } | null;
+}
 
-export default function HomeScreen({ userId, onLogout }: HomeProps) {
+function isMissingOptionalCol(err: { message?: string } | null): boolean {
+  const msg = (err?.message ?? '').toLowerCase();
+  return msg.includes('recurrence_days') || msg.includes('alarm_enabled');
+}
+
+export default function HomeScreen({
+  userId,
+  onLogout,
+  completedRoutineSignal,
+  focusTabSignal,
+}: HomeProps) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
-  const [routines, setRoutines]           = useState<Routine[]>([]);
-  const [checkIns, setCheckIns]           = useState<CheckIn[]>([]);
-  const [loading, setLoading]             = useState(true);
-  const [profile, setProfile]             = useState<{ displayName: string; avatarUrl: string | null }>({ displayName: '', avatarUrl: null });
+  const [routines, setRoutines]                 = useState<Routine[]>([]);
+  const [checkIns, setCheckIns]                 = useState<CheckIn[]>([]);
+  const [loading, setLoading]                   = useState(true);
+  const [profile, setProfile]                   = useState<{ displayName: string; avatarUrl: string | null; tagline: string; memberSince: string | null }>({
+    displayName: '',
+    avatarUrl: null,
+    tagline: 'Habit Builder',
+    memberSince: null,
+  });
   const [showAddModal, setShowAddModal]         = useState(false);
   const [showCheckInModal, setShowCheckInModal] = useState(false);
   const [editingRoutine, setEditingRoutine]     = useState<Routine | null>(null);
@@ -84,144 +117,314 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   routinesRef.current = routines;
   const checkInsRef = useRef<CheckIn[]>([]);
   checkInsRef.current = checkIns;
+  const inFlightCheckInsRef = useRef<Set<string>>(new Set());
+  const lastLoadedDateRef = useRef<string>(toDateStr(new Date()));
 
   // ─── initial load ────────────────────────────────────────────────────────────
 
   useEffect(() => {
+    let cancelled = false;
+
     async function load() {
-      // Active routines
-      const { data: rows } = await supabase
-        .from('routines')
-        .select('id, name, period_id, start_time, recurrence_days, sort_order, created_at')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .order('sort_order');
+      try {
+        // Ensure profiles row exists so FK-dependent inserts never fail
+        await ensureUserProfile(userId);
 
-      if (!rows) { setLoading(false); return; }
+        // Active routines (with progressive fallback if optional migration columns aren't applied yet)
+        let rows: Array<Record<string, unknown>> | null = null;
+        const rRes = await supabase
+          .from('routines')
+          .select('id, name, period_id, start_time, recurrence_days, alarm_enabled, sort_order, created_at')
+          .eq('user_id', userId)
+          .eq('is_active', true)
+          .order('sort_order');
 
-      // Last 90 days of completions
-      const since = new Date();
-      since.setDate(since.getDate() - 90);
-      const { data: comps } = await supabase
-        .from('routine_completions')
-        .select('routine_id, completed_date')
-        .eq('user_id', userId)
-        .gte('completed_date', toDateStr(since));
-
-      const today = toDateStr(new Date());
-
-      const loadedRoutines = rows.map((r) => ({
-        id: r.id,
-        text: r.name,
-        completed: (comps ?? []).some((c) => c.routine_id === r.id && c.completed_date === today),
-        createdAt: new Date(r.created_at),
-        period: r.period_id as RoutinePeriod | undefined,
-        startTime: r.start_time ? parseTime(r.start_time) : undefined,
-        recurrenceDays: (r.recurrence_days as number[] | null) ?? undefined,
-        completionHistory: (comps ?? [])
-          .filter((c) => c.routine_id === r.id)
-          .map((c) => c.completed_date as string),
-      }));
-      setRoutines(loadedRoutines);
-
-      // ── Load check-ins with 30-day log history ───────────────
-      const { data: ciRows } = await supabase
-        .from('check_ins')
-        .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, recurrence_days, sort_order, created_at')
-        .eq('user_id', userId)
-        .eq('is_active', true)
-        .order('sort_order');
-
-      const thirtyDaysAgo = new Date();
-      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-      const { data: allCiLogs } = await supabase
-        .from('check_in_logs')
-        .select('check_in_id, logged_date')
-        .eq('user_id', userId)
-        .gte('logged_date', toDateStr(thirtyDaysAgo));
-
-      // Group logs: key = "ciId::date" → count
-      const logCounts = new Map<string, number>();
-      (allCiLogs ?? []).forEach((l) => {
-        const key = `${l.check_in_id as string}::${l.logged_date as string}`;
-        logCounts.set(key, (logCounts.get(key) ?? 0) + 1);
-      });
-
-      const loadedCheckIns = (ciRows ?? []).map((ci) => {
-        const todayCount = logCounts.get(`${ci.id as string}::${today}`) ?? 0;
-        const target     = ci.target_count as number;
-        const completionHistory: string[] = [];
-        logCounts.forEach((count, key) => {
-          if (key.startsWith(`${ci.id as string}::`) && count >= target) {
-            completionHistory.push(key.split('::')[1]);
+        if (rRes.error && isMissingOptionalCol(rRes.error)) {
+          const mid = await supabase
+            .from('routines')
+            .select('id, name, period_id, start_time, recurrence_days, sort_order, created_at')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .order('sort_order');
+          if (mid.error && isMissingOptionalCol(mid.error)) {
+            const base = await supabase
+              .from('routines')
+              .select('id, name, period_id, start_time, sort_order, created_at')
+              .eq('user_id', userId)
+              .eq('is_active', true)
+              .order('sort_order');
+            rows = (base.data as Array<Record<string, unknown>> | null) ?? [];
+          } else {
+            rows = (mid.data as Array<Record<string, unknown>> | null) ?? [];
           }
+        } else {
+          rows = (rRes.data as Array<Record<string, unknown>> | null) ?? [];
+        }
+
+        // Last 90 days of completions
+        const since = new Date();
+        since.setDate(since.getDate() - 90);
+        const { data: comps } = await supabase
+          .from('routine_completions')
+          .select('routine_id, completed_date')
+          .eq('user_id', userId)
+          .gte('completed_date', toDateStr(since));
+
+        const today = toDateStr(new Date());
+
+        const loadedRoutines: Routine[] = rows.map((r) => ({
+          id: r.id as string,
+          text: r.name as string,
+          completed: (comps ?? []).some((c) => c.routine_id === r.id && c.completed_date === today),
+          createdAt: new Date(r.created_at as string),
+          period: (r.period_id as RoutinePeriod | null) ?? undefined,
+          startTime: r.start_time ? parseTime(r.start_time as string) : undefined,
+          recurrenceDays: (r.recurrence_days as number[] | null | undefined) ?? undefined,
+          alarmEnabled: r.alarm_enabled === undefined || r.alarm_enabled === null ? true : Boolean(r.alarm_enabled),
+          completionHistory: (comps ?? [])
+            .filter((c) => c.routine_id === r.id)
+            .map((c) => c.completed_date as string),
+        }));
+        if (!cancelled) setRoutines(loadedRoutines);
+
+        // Load check-ins with 30-day log history (with fallback if recurrence_days isn't migrated)
+        let ciRows: Array<Record<string, unknown>> | null = null;
+        const ciRes = await supabase
+          .from('check_ins')
+          .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, recurrence_days, sort_order, created_at')
+          .eq('user_id', userId)
+          .eq('is_active', true)
+          .order('sort_order');
+
+        if (ciRes.error && isMissingOptionalCol(ciRes.error)) {
+          const fallback = await supabase
+            .from('check_ins')
+            .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, sort_order, created_at')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .order('sort_order');
+          ciRows = (fallback.data as Array<Record<string, unknown>> | null) ?? [];
+        } else {
+          ciRows = (ciRes.data as Array<Record<string, unknown>> | null) ?? [];
+        }
+
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+        const { data: allCiLogs } = await supabase
+          .from('check_in_logs')
+          .select('check_in_id, logged_date')
+          .eq('user_id', userId)
+          .gte('logged_date', toDateStr(thirtyDaysAgo));
+
+        const logCounts = new Map<string, number>();
+        (allCiLogs ?? []).forEach((l) => {
+          const key = `${l.check_in_id as string}::${l.logged_date as string}`;
+          logCounts.set(key, (logCounts.get(key) ?? 0) + 1);
         });
-        return {
-          id:          ci.id as string,
-          name:        ci.name as string,
-          description: ci.description as string,
-          icon:        ci.icon as string,
-          color:       ci.color as string,
-          bgColor:     ci.bg_color as string,
-          targetCount: target,
-          xpPerLog:       ci.xp_per_log as number,
-          recurrenceDays: (ci.recurrence_days as number[] | null) ?? undefined,
-          todayCount,
-          completionHistory,
-          createdAt:      new Date(ci.created_at as string),
-        };
-      });
 
-      setCheckIns(loadedCheckIns);
-      // Reschedule all routine and check-in alarms
-      rescheduleAllRoutines(loadedRoutines, loadedCheckIns);
+        const loadedCheckIns: CheckIn[] = ciRows.map((ci) => {
+          const id         = ci.id as string;
+          const todayCount = logCounts.get(`${id}::${today}`) ?? 0;
+          const target     = ci.target_count as number;
+          const completionHistory: string[] = [];
+          logCounts.forEach((count, key) => {
+            if (key.startsWith(`${id}::`) && count >= target) {
+              completionHistory.push(key.split('::')[1]);
+            }
+          });
+          return {
+            id,
+            name:           ci.name as string,
+            description:    ci.description as string,
+            icon:           ci.icon as string,
+            color:          ci.color as string,
+            bgColor:        ci.bg_color as string,
+            targetCount:    target,
+            xpPerLog:       ci.xp_per_log as number,
+            recurrenceDays: (ci.recurrence_days as number[] | null | undefined) ?? undefined,
+            todayCount,
+            completionHistory,
+            createdAt:      new Date(ci.created_at as string),
+          };
+        });
 
-      // Profile
-      const { data: prof } = await supabase
-        .from('profiles')
-        .select('display_name, avatar_url')
-        .eq('id', userId)
-        .single();
-      if (prof) setProfile({ displayName: (prof.display_name as string) || '', avatarUrl: (prof.avatar_url as string | null) ?? null });
+        if (!cancelled) {
+          setCheckIns(loadedCheckIns);
+          lastLoadedDateRef.current = today;
+        }
 
-      setLoading(false);
+        // Profile
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('display_name, avatar_url, tagline, member_since')
+          .eq('id', userId)
+          .maybeSingle();
+        if (!cancelled && prof) {
+          setProfile({
+            displayName: (prof.display_name as string) || '',
+            avatarUrl: (prof.avatar_url as string | null) ?? null,
+            tagline: (prof.tagline as string) || 'Habit Builder',
+            memberSince: (prof.member_since as string | null) ?? null,
+          });
+        }
+
+        // Reschedule native full-screen routine alarms in the background
+        rescheduleAllRoutines(loadedRoutines)
+          .then((notifIdMap) => {
+            if (cancelled || Object.keys(notifIdMap).length === 0) return;
+            setRoutines((prev) =>
+              prev.map((r) => (notifIdMap[r.id] ? { ...r, startNotifIds: notifIdMap[r.id] } : r)),
+            );
+          })
+          .catch(() => {});
+      } catch (e) {
+        console.warn('[HomeScreen] load error:', e);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
+
     load();
+    return () => { cancelled = true; };
   }, [userId]);
+
+  // Sync local UI state when user marks routine(s) done via notification or native AlarmActivity
+  useEffect(() => {
+    if (!completedRoutineSignal || completedRoutineSignal.routineIds.length === 0) return;
+    const idSet = new Set(completedRoutineSignal.routineIds);
+    const today = toDateStr(new Date());
+    setRoutines((prev) =>
+      prev.map((r) => {
+        if (!idSet.has(r.id)) return r;
+        const history = r.completionHistory ?? [];
+        const newHistory = history.includes(today) ? history : [...history, today];
+        return { ...r, completed: true, completionHistory: newHistory };
+      }),
+    );
+  }, [completedRoutineSignal]);
+
+  // Jump to the target tab when user taps a routine alarm or habit reminder notification
+  useEffect(() => {
+    if (focusTabSignal) {
+      setShowSettings(false);
+      setShowChangePassword(false);
+      setActiveTab(focusTabSignal.tab);
+    }
+  }, [focusTabSignal]);
+
+  // Handle Android hardware Back button across overlays & tabs
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showChangePassword) {
+        setShowChangePassword(false);
+        return true;
+      }
+      if (showSettings) {
+        setShowSettings(false);
+        return true;
+      }
+      if (activeTab !== 0) {
+        setActiveTab(0);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [showChangePassword, showSettings, activeTab]);
+
+  // Handle midnight rollover + hourly habit inactivity local fallback on app background/foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        cancelLocalHabitNudges().catch(() => {});
+        const nowToday = toDateStr(new Date());
+        if (nowToday !== lastLoadedDateRef.current) {
+          lastLoadedDateRef.current = nowToday;
+          setRoutines((prev) =>
+            prev.map((r) => ({
+              ...r,
+              completed: (r.completionHistory ?? []).includes(nowToday),
+            })),
+          );
+          setCheckIns((prev) => prev.map((c) => ({ ...c, todayCount: 0 })));
+        }
+      } else {
+        scheduleLocalHabitNudgesOnBackground(checkInsRef.current).catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   // ─── data helpers ────────────────────────────────────────────────────────────
 
   const addRoutine = useCallback(
-    async (text: string, period?: RoutinePeriod, startTime?: RoutineTime, recurrenceDays?: number[]) => {
-      const { data, error } = await supabase
+    async (
+      text: string,
+      period?: RoutinePeriod,
+      startTime?: RoutineTime,
+      recurrenceDays?: number[],
+      alarmEnabled = true,
+    ) => {
+      await ensureUserProfile(userId);
+
+      const baseRow = {
+        user_id:    userId,
+        name:       text,
+        period_id:  period ?? null,
+        start_time: startTime ? fmtTime(startTime) : null,
+        sort_order: routinesRef.current.length,
+      };
+
+      let res = await supabase
         .from('routines')
-        .insert({
-          user_id:         userId,
-          name:            text,
-          period_id:       period ?? null,
-          start_time:      startTime ? fmtTime(startTime) : null,
-          recurrence_days: recurrenceDays ?? null,
-          sort_order:      routinesRef.current.length,
-        })
+        .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null, alarm_enabled: alarmEnabled })
         .select('id, created_at')
         .single();
 
-      if (error || !data) return;
+      if (res.error && isMissingOptionalCol(res.error)) {
+        res = await supabase
+          .from('routines')
+          .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null })
+          .select('id, created_at')
+          .single();
+        if (res.error && isMissingOptionalCol(res.error)) {
+          res = await supabase
+            .from('routines')
+            .insert(baseRow)
+            .select('id, created_at')
+            .single();
+        }
+      }
+
+      if (res.error || !res.data) {
+        Alert.alert('Could not add routine', res.error?.message ?? 'Please check your connection and try again.');
+        return;
+      }
 
       const r: Routine = {
-        id: data.id as string,
+        id: res.data.id as string,
         text,
         completed: false,
-        createdAt: new Date(data.created_at as string),
+        createdAt: new Date(res.data.created_at as string),
         period,
         startTime,
         recurrenceDays,
+        alarmEnabled,
         completionHistory: [],
       };
-      const { startNotifIds } = await scheduleRoutineNotifications(r);
-      r.startNotifIds = startNotifIds;
+
       setRoutines((prev) => [r, ...prev]);
+
+      if (alarmEnabled) {
+        scheduleRoutineNotifications(r)
+          .then(({ startNotifIds }) => {
+            setRoutines((prev) =>
+              prev.map((item) => (item.id === r.id ? { ...item, startNotifIds } : item)),
+            );
+          })
+          .catch(() => {});
+      }
     },
     [userId],
   );
@@ -251,19 +454,24 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
         .eq('routine_id', id)
         .eq('completed_date', today);
     } else {
-      await supabase.from('routine_completions').insert({
-        routine_id: id, user_id: userId, completed_date: today,
-      });
+      await supabase.from('routine_completions').upsert(
+        { routine_id: id, user_id: userId, completed_date: today },
+        { onConflict: 'routine_id,completed_date' },
+      );
+      Notifications.cancelScheduledNotificationAsync(routineSnoozeId(id)).catch(() => {});
+      dismissPresentedNotificationsForRoutine(id).catch(() => {});
     }
   }, [userId]);
 
   const deleteRoutine = useCallback(async (id: string) => {
-    setRoutines((prev) => {
-      const t = prev.find((r) => r.id === id);
-      if (t) cancelRoutineNotifications(t);
-      return prev.filter((r) => r.id !== id);
-    });
-    await supabase.from('routines').update({ is_active: false }).eq('id', id);
+    const target = routinesRef.current.find((r) => r.id === id);
+    setRoutines((prev) => prev.filter((r) => r.id !== id));
+    cancelRoutineNotifications(target ?? id).catch(() => {});
+    const { error } = await supabase.from('routines').update({ is_active: false }).eq('id', id);
+    if (error) {
+      Alert.alert('Could not delete routine', error.message);
+      if (target) setRoutines((prev) => [target, ...prev]);
+    }
   }, []);
 
   const editRoutine = useCallback((id: string) => {
@@ -272,37 +480,85 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
   }, []);
 
   const updateRoutine = useCallback(async (
-    id: string, text: string, period: RoutinePeriod, startTime: RoutineTime, recurrenceDays?: number[],
+    id: string,
+    text: string,
+    period: RoutinePeriod,
+    startTime: RoutineTime,
+    recurrenceDays?: number[],
+    alarmEnabled = true,
   ) => {
-    // Cancel existing notifications before re-scheduling with new settings
     const existing = routinesRef.current.find((r) => r.id === id);
-    if (existing) await cancelRoutineNotifications(existing);
 
-    const { startNotifIds } = await scheduleRoutineNotifications(
-      { id, text, completed: false, createdAt: new Date(), period, startTime, recurrenceDays },
-    );
-
+    // Update UI & close modal immediately
     setRoutines((prev) =>
-      prev.map((r) => r.id === id ? { ...r, text, period, startTime, recurrenceDays, startNotifIds } : r),
+      prev.map((r) => (r.id === id ? { ...r, text, period, startTime, recurrenceDays, alarmEnabled } : r)),
     );
     setEditingRoutine(null);
-    await supabase.from('routines').update({
-      name: text, period_id: period, start_time: fmtTime(startTime),
-      recurrence_days: recurrenceDays ?? null,
-    }).eq('id', id);
+
+    const basePatch = { name: text, period_id: period, start_time: fmtTime(startTime) };
+    let { error } = await supabase
+      .from('routines')
+      .update({ ...basePatch, recurrence_days: recurrenceDays ?? null, alarm_enabled: alarmEnabled })
+      .eq('id', id);
+
+    if (error && isMissingOptionalCol(error)) {
+      const mid = await supabase
+        .from('routines')
+        .update({ ...basePatch, recurrence_days: recurrenceDays ?? null })
+        .eq('id', id);
+      error = mid.error;
+      if (error && isMissingOptionalCol(error)) {
+        const retry = await supabase.from('routines').update(basePatch).eq('id', id);
+        error = retry.error;
+      }
+    }
+
+    if (error) {
+      Alert.alert('Could not update routine', error.message);
+      if (existing) {
+        setRoutines((prev) => prev.map((r) => (r.id === id ? existing : r)));
+      }
+      return;
+    }
+
+    // Arm or cancel the native full-screen alarm based on alarmEnabled
+    if (alarmEnabled) {
+      scheduleRoutineNotifications({
+        id,
+        text,
+        completed: existing?.completed ?? false,
+        createdAt: existing?.createdAt ?? new Date(),
+        period,
+        startTime,
+        recurrenceDays,
+        alarmEnabled,
+      })
+        .then(({ startNotifIds }) => {
+          setRoutines((prev) =>
+            prev.map((r) => (r.id === id ? { ...r, startNotifIds } : r)),
+          );
+        })
+        .catch(() => {});
+    } else {
+      cancelRoutineNotifications(existing ?? id).catch(() => {});
+      setRoutines((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, startNotifIds: [] } : r)),
+      );
+    }
   }, []);
 
   // ─── check-in helpers ────────────────────────────────────────────────────────
 
   const logCheckIn = useCallback(async (id: string) => {
+    if (inFlightCheckInsRef.current.has(id)) return;
     const ci = checkInsRef.current.find((c) => c.id === id);
     if (!ci || ci.todayCount >= ci.targetCount) return;
 
+    inFlightCheckInsRef.current.add(id);
     const today     = toDateStr(new Date());
     const newCount  = ci.todayCount + 1;
     const hitTarget = newCount >= ci.targetCount;
 
-    // Optimistic — also update completionHistory when target is hit
     setCheckIns((prev) =>
       prev.map((c) => {
         if (c.id !== id) return c;
@@ -313,9 +569,20 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       }),
     );
 
-    await supabase.from('check_in_logs').insert({
-      check_in_id: id, user_id: userId, logged_date: today,
-    });
+    try {
+      const { error } = await supabase.from('check_in_logs').insert({
+        check_in_id: id, user_id: userId, logged_date: today,
+      });
+      if (error) {
+        Alert.alert('Could not save check-in', error.message);
+        // Roll back optimistic increment on DB failure
+        setCheckIns((prev) =>
+          prev.map((c) => (c.id === id ? ci : c)),
+        );
+      }
+    } finally {
+      inFlightCheckInsRef.current.delete(id);
+    }
   }, [userId]);
 
   const addCheckIn = useCallback(async (
@@ -323,31 +590,50 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     icon: string, color: string, bgColor: string,
     targetCount: number, recurrenceDays?: number[],
   ) => {
-    const { data, error } = await supabase
+    await ensureUserProfile(userId);
+
+    const baseRow = {
+      user_id: userId, name, description, icon,
+      color, bg_color: bgColor, target_count: targetCount,
+      sort_order: checkInsRef.current.length,
+    };
+
+    let res = await supabase
       .from('check_ins')
-      .insert({
-        user_id: userId, name, description, icon,
-        color, bg_color: bgColor, target_count: targetCount,
-        recurrence_days: recurrenceDays ?? null,
-        sort_order: checkInsRef.current.length,
-      })
+      .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null })
       .select('id, created_at')
       .single();
 
-    if (error || !data) return;
+    if (res.error && isMissingOptionalCol(res.error)) {
+      res = await supabase
+        .from('check_ins')
+        .insert(baseRow)
+        .select('id, created_at')
+        .single();
+    }
+
+    if (res.error || !res.data) {
+      Alert.alert('Could not add habit', res.error?.message ?? 'Please try again.');
+      return;
+    }
 
     setCheckIns((prev) => [...prev, {
-      id: data.id as string, name, description, icon, color, bgColor,
+      id: res.data!.id as string, name, description, icon, color, bgColor,
       targetCount, xpPerLog: 25, todayCount: 0,
       recurrenceDays,
       completionHistory: [],
-      createdAt: new Date(data.created_at as string),
+      createdAt: new Date(res.data!.created_at as string),
     }]);
   }, [userId]);
 
   const deleteCheckIn = useCallback(async (id: string) => {
+    const target = checkInsRef.current.find((c) => c.id === id);
     setCheckIns((prev) => prev.filter((c) => c.id !== id));
-    await supabase.from('check_ins').update({ is_active: false }).eq('id', id);
+    const { error } = await supabase.from('check_ins').update({ is_active: false }).eq('id', id);
+    if (error) {
+      Alert.alert('Could not delete habit', error.message);
+      if (target) setCheckIns((prev) => [...prev, target]);
+    }
   }, []);
 
   const editCheckIn = useCallback((id: string) => {
@@ -361,20 +647,40 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     icon: string, color: string, bgColor: string,
     targetCount: number, recurrenceDays?: number[],
   ) => {
+    const existing = checkInsRef.current.find((c) => c.id === id);
     setCheckIns((prev) =>
       prev.map((c) => c.id === id ? { ...c, name, description, icon, color, bgColor, targetCount, recurrenceDays } : c),
     );
     setEditingCheckIn(null);
-    await supabase.from('check_ins').update({
-      name, description, icon, color, bg_color: bgColor, target_count: targetCount,
-      recurrence_days: recurrenceDays ?? null,
-    }).eq('id', id);
+
+    const basePatch = { name, description, icon, color, bg_color: bgColor, target_count: targetCount };
+    let { error } = await supabase
+      .from('check_ins')
+      .update({ ...basePatch, recurrence_days: recurrenceDays ?? null })
+      .eq('id', id);
+
+    if (error && isMissingOptionalCol(error)) {
+      const retry = await supabase.from('check_ins').update(basePatch).eq('id', id);
+      error = retry.error;
+    }
+
+    if (error) {
+      Alert.alert('Could not update habit', error.message);
+      if (existing) {
+        setCheckIns((prev) => prev.map((c) => (c.id === id ? existing : c)));
+      }
+    }
   }, []);
 
   const updateProfile = useCallback(async (displayName: string, avatarUrl?: string) => {
+    await ensureUserProfile(userId);
     const patch: Record<string, string> = { display_name: displayName, updated_at: new Date().toISOString() };
     if (avatarUrl !== undefined) patch.avatar_url = avatarUrl;
-    await supabase.from('profiles').update(patch).eq('id', userId);
+    const { error } = await supabase.from('profiles').update(patch).eq('id', userId);
+    if (error) {
+      Alert.alert('Could not update profile', error.message);
+      return;
+    }
     setProfile((prev) => ({ ...prev, displayName, ...(avatarUrl !== undefined ? { avatarUrl } : {}) }));
   }, [userId]);
 
@@ -423,12 +729,14 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
     setShowAddModal(true);
   }
 
-  const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const topPad = Platform.OS === 'android'
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
+    : insets.top;
   const BOTTOM_NAV_H = 60 + Math.max(insets.bottom, 8);
 
   const headerBlock = (
     <>
-      <View style={{ height: statusBarH + insets.top }} />
+      <View style={{ height: topPad }} />
       <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
         <View style={styles.headerLeft}>
           <Image
@@ -468,7 +776,9 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
               </View>
               <Text style={[styles.progressSub, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
                 {totalCount === 0
-                  ? 'Add your first routine below.'
+                  ? routines.length > 0
+                    ? 'No routines scheduled for today.'
+                    : 'Add your first routine below.'
                   : remaining === 0
                   ? 'All done! Great work today 🎉'
                   : `${remaining} habit${remaining !== 1 ? 's' : ''} remaining today.`}
@@ -617,7 +927,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       {/* ── Tab 1: Habits Tracker ────────────────────────── */}
       {activeTab === 1 && (
         <>
-          <View style={{ height: statusBarH + insets.top }} />
+          <View style={{ height: topPad }} />
           <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
             <View style={styles.headerLeft}>
               <Image
@@ -643,7 +953,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       {/* ── Tab 2: Calendar ─────────────────────────────── */}
       {activeTab === 2 && (
         <>
-          <View style={{ height: statusBarH + insets.top }} />
+          <View style={{ height: topPad }} />
           <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
             <View style={styles.headerLeft}>
               <Image
@@ -670,7 +980,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       {/* ── Tab 3: Stats ────────────────────────────────── */}
       {activeTab === 3 && (
         <>
-          <View style={{ height: statusBarH + insets.top }} />
+          <View style={{ height: topPad }} />
           <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
             <View style={styles.headerLeft}>
               <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
@@ -684,7 +994,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       {/* ── Tab 4: Profile ──────────────────────────────── */}
       {activeTab === 4 && (
         <>
-          <View style={{ height: statusBarH + insets.top }} />
+          <View style={{ height: topPad }} />
           <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
             <View style={styles.headerLeft}>
               <Image source={AVATAR} style={{ width: s(36), height: s(36), borderRadius: s(18), resizeMode: 'cover' }} />
@@ -703,9 +1013,10 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
             routines={routines}
             displayName={profile.displayName}
             avatarUrl={profile.avatarUrl}
+            tagline={profile.tagline}
+            memberSince={profile.memberSince}
             scrollPadBottom={BOTTOM_NAV_H + 80}
             onLogout={onLogout}
-            onOpenSettings={() => setShowSettings(true)}
             onUpdateProfile={updateProfile}
           />
         </>
@@ -734,7 +1045,12 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       <AddRoutineInput
         visible={showAddModal || editingRoutine !== null}
         editId={editingRoutine?.id}
-        initialValues={editingRoutine ? { text: editingRoutine.text, startTime: editingRoutine.startTime, recurrenceDays: editingRoutine.recurrenceDays } : undefined}
+        initialValues={editingRoutine ? {
+          text: editingRoutine.text,
+          startTime: editingRoutine.startTime,
+          recurrenceDays: editingRoutine.recurrenceDays,
+          alarmEnabled: editingRoutine.alarmEnabled,
+        } : undefined}
         onClose={() => { setShowAddModal(false); setEditingRoutine(null); }}
         onAdd={addRoutine}
         onSave={updateRoutine}
@@ -743,7 +1059,7 @@ export default function HomeScreen({ userId, onLogout }: HomeProps) {
       {/* ── Settings overlay ─────────────────────────── */}
       {showSettings && (
         <View style={[styles.settingsOverlay, { backgroundColor: colors.background }]}>
-          <View style={{ height: statusBarH + insets.top }} />
+          <View style={{ height: topPad }} />
           <View style={[styles.header, { paddingHorizontal: s(Spacing.md + 4) }]}>
             <TouchableOpacity
               style={[styles.gearBtn, { backgroundColor: colors.surface }]}

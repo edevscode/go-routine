@@ -8,9 +8,13 @@ web-build/
 *.p12
 *.key
 *.mobileprovision
-*.orig.*
-web-build/
 .env
+/android/
+/ios/
+.gradle/
+modules/*/android/build/
 
-
-android/
+# Firebase / FCM credentials (keep out of version control; use EAS File env vars for cloud builds)
+google-services.json
+GoogleService-Info.plist
+firebase-service-account*.json

@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
-import { FontSize, Radius, Spacing } from '../constants/theme';
+import { Colors, FontSize, Radius, Spacing } from '../constants/theme';
 
 interface Props {
   onSuccess: () => void;
@@ -22,24 +22,74 @@ interface Props {
 }
 
 type Step = 'form' | 'otp';
+type ThemeColors = typeof Colors.light;
+
+interface PasswordFieldProps {
+  label: string;
+  value: string;
+  onChange: (t: string) => void;
+  show: boolean;
+  onToggle: () => void;
+  placeholder: string;
+  autoFocus?: boolean;
+  colors: ThemeColors;
+  s: (n: number) => number;
+}
+
+// Hoisted outside ChangePasswordScreen so TextInput preserves focus & keyboard across renders
+function PasswordField({
+  label,
+  value,
+  onChange,
+  show,
+  onToggle,
+  placeholder,
+  autoFocus,
+  colors,
+  s,
+}: PasswordFieldProps) {
+  return (
+    <View style={styles.fieldGroup}>
+      <Text style={[styles.label, { color: colors.text, fontSize: s(FontSize.sm) }]}>{label}</Text>
+      <View style={[styles.inputRow, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
+        <Ionicons name="lock-closed-outline" size={s(18)} color={colors.textMuted} style={{ marginRight: Spacing.sm }} />
+        <TextInput
+          style={[styles.input, { color: colors.text, fontSize: s(FontSize.base) }]}
+          placeholder={placeholder}
+          placeholderTextColor={colors.textMuted}
+          value={value}
+          onChangeText={onChange}
+          secureTextEntry={!show}
+          autoCapitalize="none"
+          autoFocus={autoFocus}
+        />
+        <TouchableOpacity onPress={onToggle} style={styles.eyeBtn}>
+          <Ionicons name={show ? 'eye-outline' : 'eye-off-outline'} size={s(18)} color={colors.textMuted} />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
 
 export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
-  const statusBarH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const topPad = Platform.OS === 'android'
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
+    : insets.top;
 
-  const [step, setStep]           = useState<Step>('form');
+  const [step, setStep]               = useState<Step>('form');
   const [currentPass, setCurrentPass] = useState('');
-  const [newPass, setNewPass]     = useState('');
-  const [confirm, setConfirm]     = useState('');
-  const [otp, setOtp]             = useState('');
-  const [userEmail, setUserEmail] = useState('');
+  const [newPass, setNewPass]         = useState('');
+  const [confirm, setConfirm]         = useState('');
+  const [otp, setOtp]                 = useState('');
+  const [userEmail, setUserEmail]     = useState('');
   const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew]     = useState(false);
+  const [showNew, setShowNew]         = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [loading, setLoading]     = useState(false);
-  const [error, setError]         = useState('');
+  const [loading, setLoading]         = useState(false);
+  const [error, setError]             = useState('');
 
   async function handleSendOtp() {
     setError('');
@@ -49,20 +99,22 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
 
     setLoading(true);
 
-    // 1. Get current user email
     const { data: { user } } = await supabase.auth.getUser();
     const email = user?.email ?? '';
+    if (!email) {
+      setLoading(false);
+      setError('No email address found for this account.');
+      return;
+    }
     setUserEmail(email);
 
-    // 2. Verify current password
     const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password: currentPass });
     if (signInErr) {
       setLoading(false);
-      setError('Current password is incorrect.');
+      setError('Current password is incorrect (or this account uses Google Sign-In).');
       return;
     }
 
-    // 3. Send a verifiable OTP to the user's email
     const { error: otpErr } = await supabase.auth.signInWithOtp({
       email,
       options: { shouldCreateUser: false },
@@ -79,7 +131,6 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
 
     setLoading(true);
 
-    // Verify the OTP first — returns an error on wrong/expired code
     const { error: verifyErr } = await supabase.auth.verifyOtp({
       email: userEmail,
       token: otp.trim(),
@@ -91,7 +142,6 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
       return;
     }
 
-    // OTP confirmed — safe to update the password
     const { error: updateErr } = await supabase.auth.updateUser({ password: newPass });
     setLoading(false);
 
@@ -99,42 +149,8 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
     onSuccess();
   }
 
-  function PasswordField({
-    label, value, onChange, show, onToggle, placeholder, autoFocus,
-  }: {
-    label: string;
-    value: string;
-    onChange: (t: string) => void;
-    show: boolean;
-    onToggle: () => void;
-    placeholder: string;
-    autoFocus?: boolean;
-  }) {
-    return (
-      <View style={styles.fieldGroup}>
-        <Text style={[styles.label, { color: colors.text, fontSize: s(FontSize.sm) }]}>{label}</Text>
-        <View style={[styles.inputRow, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
-          <Ionicons name="lock-closed-outline" size={s(18)} color={colors.textMuted} style={{ marginRight: Spacing.sm }} />
-          <TextInput
-            style={[styles.input, { color: colors.text, fontSize: s(FontSize.base) }]}
-            placeholder={placeholder}
-            placeholderTextColor={colors.textMuted}
-            value={value}
-            onChangeText={(t) => { onChange(t); setError(''); }}
-            secureTextEntry={!show}
-            autoCapitalize="none"
-            autoFocus={autoFocus}
-          />
-          <TouchableOpacity onPress={onToggle} style={styles.eyeBtn}>
-            <Ionicons name={show ? 'eye-outline' : 'eye-off-outline'} size={s(18)} color={colors.textMuted} />
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusBarH + insets.top }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
       <View style={[styles.navRow, { paddingHorizontal: s(Spacing.md + 4) }]}>
         <TouchableOpacity
           onPress={step === 'otp' ? () => setStep('form') : onBack}
@@ -148,7 +164,6 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-
         {step === 'form' ? (
           <View style={[styles.body, { paddingHorizontal: s(Spacing.lg) }]}>
             <View style={[styles.iconBox, { backgroundColor: colors.primaryLight }]}>
@@ -161,27 +176,33 @@ export default function ChangePasswordScreen({ onSuccess, onBack }: Props) {
             <PasswordField
               label="Current Password"
               value={currentPass}
-              onChange={setCurrentPass}
+              onChange={(t) => { setCurrentPass(t); setError(''); }}
               show={showCurrent}
-              onToggle={() => setShowCurrent(v => !v)}
+              onToggle={() => setShowCurrent((v) => !v)}
               placeholder="Enter current password"
               autoFocus
+              colors={colors}
+              s={s}
             />
             <PasswordField
               label="New Password"
               value={newPass}
-              onChange={setNewPass}
+              onChange={(t) => { setNewPass(t); setError(''); }}
               show={showNew}
-              onToggle={() => setShowNew(v => !v)}
+              onToggle={() => setShowNew((v) => !v)}
               placeholder="At least 6 characters"
+              colors={colors}
+              s={s}
             />
             <PasswordField
               label="Confirm New Password"
               value={confirm}
-              onChange={setConfirm}
+              onChange={(t) => { setConfirm(t); setError(''); }}
               show={showConfirm}
-              onToggle={() => setShowConfirm(v => !v)}
+              onToggle={() => setShowConfirm((v) => !v)}
               placeholder="Repeat new password"
+              colors={colors}
+              s={s}
             />
 
             {!!error && (

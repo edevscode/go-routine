@@ -4,7 +4,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +12,7 @@ import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type CheckIn } from '../types/checkin';
 import ConfirmModal from './ConfirmModal';
+import ActionSheetModal from './ActionSheetModal';
 
 interface Props {
   checkIn: CheckIn;
@@ -37,8 +37,12 @@ function toDateStr(d: Date): string {
 
 function getStreak(history: string[], todayStr: string): number {
   const set = new Set(history);
-  let streak = 0;
   const d = new Date(todayStr + 'T00:00:00');
+  if (!set.has(toDateStr(d))) {
+    d.setDate(d.getDate() - 1);
+    if (!set.has(toDateStr(d))) return 0;
+  }
+  let streak = 0;
   while (set.has(toDateStr(d))) {
     streak++;
     d.setDate(d.getDate() - 1);
@@ -173,6 +177,14 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
 
   return (
     <>
+      <ActionSheetModal
+        visible={menuOpen}
+        title={checkIn.name}
+        onClose={onMenuClose}
+        onEdit={handleEdit}
+        onDelete={requestDelete}
+      />
+
       <ConfirmModal
         visible={showDeleteModal}
         title="Delete Habit"
@@ -182,13 +194,7 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
       />
 
       {/* ── Habit Row Card ───────────────────────────────────────────── */}
-      <View style={[styles.card, { backgroundColor: colors.surface, zIndex: menuOpen ? 20 : 1 }]}>
-
-        {menuOpen && (
-          <TouchableWithoutFeedback onPress={onMenuClose}>
-            <View style={StyleSheet.absoluteFill} />
-          </TouchableWithoutFeedback>
-        )}
+      <View style={[styles.card, { backgroundColor: colors.surface }]}>
 
         {/* ── Top row ── */}
         <View style={styles.topRow}>
@@ -234,25 +240,14 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
             )}
           </View>
 
-          {/* ⋮ + dropdown */}
-          <View style={styles.menuWrap}>
-            <TouchableOpacity onPress={() => menuOpen ? onMenuClose() : onMenuOpen()} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="ellipsis-vertical" size={s(18)} color={colors.textMuted} />
-            </TouchableOpacity>
-            {menuOpen && (
-              <View style={[styles.dropdown, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <TouchableOpacity style={styles.dropdownItem} onPress={handleEdit} activeOpacity={0.7}>
-                  <Ionicons name="pencil-outline" size={s(15)} color={colors.text} />
-                  <Text style={[styles.dropdownLabel, { color: colors.text, fontSize: s(FontSize.sm) }]}>Edit</Text>
-                </TouchableOpacity>
-                <View style={[styles.dropdownDivider, { backgroundColor: colors.border }]} />
-                <TouchableOpacity style={styles.dropdownItem} onPress={requestDelete} activeOpacity={0.7}>
-                  <Ionicons name="trash-outline" size={s(15)} color="#EF4444" />
-                  <Text style={[styles.dropdownLabel, { color: '#EF4444', fontSize: s(FontSize.sm) }]}>Delete</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
+          {/* ⋮ menu button */}
+          <TouchableOpacity
+            onPress={onMenuOpen}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={{ padding: 4 }}
+          >
+            <Ionicons name="ellipsis-vertical" size={s(18)} color={colors.textMuted} />
+          </TouchableOpacity>
         </View>
 
         {/* ── Weekly dots ── */}
@@ -349,28 +344,6 @@ const styles = StyleSheet.create({
   streakRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
   streakText: { fontWeight: '700', color: '#EF4444', letterSpacing: 0.5 },
   noStreakText: { fontWeight: '600', letterSpacing: 0.5 },
-
-  menuWrap: { position: 'relative', zIndex: 10 },
-  dropdown: {
-    position: 'absolute',
-    right: 0, top: 26,
-    width: 130,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 12,
-    elevation: 12,
-    zIndex: 20,
-  },
-  dropdownItem: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm + 2,
-  },
-  dropdownLabel: { fontWeight: '600' },
-  dropdownDivider: { height: 1 },
 
   weekRow: { flexDirection: 'row', justifyContent: 'space-between' },
   dayCol: { alignItems: 'center', gap: 6 },

@@ -1,6 +1,15 @@
 import 'react-native-url-polyfill/auto';
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  BackHandler,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { type Session } from '@supabase/supabase-js';
@@ -13,15 +22,29 @@ import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
 import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
 import ResetPasswordScreen from './screens/ResetPasswordScreen';
-import { requestPermissions, setupNotifications } from './utils/notifications';
+import {
+  ACTION_MARK_DONE,
+  ACTION_SNOOZE_10,
+  SNOOZE_MINUTES,
+  cancelAllNotificationsOnLogout,
+  cancelLocalHabitNudges,
+  clearPushToken,
+  markAppPresence,
+  markRoutineCompletedFromNotification,
+  registerPushTokenSilently,
+  setupNotifications,
+  snoozeRoutineAlarm,
+  syncPendingNativeCompletions,
+} from './utils/notifications';
 import { completeAuthFromUrl } from './utils/authLink';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { Colors } from './constants/theme';
 import NotificationBanner, { type BannerPayload } from './components/NotificationBanner';
 
-// Required once at app startup so expo-web-browser can resolve the promise
-// from openAuthSessionAsync (used by the Google sign-in flow) on web/some platforms.
 WebBrowser.maybeCompleteAuthSession();
+
+const DEDUPE_WINDOW_MS = 90_000;
+const PRESENCE_HEARTBEAT_MS = 4 * 60 * 1000; // 4 min heartbeat while using the app
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -48,63 +71,276 @@ function AppInner() {
   const { scheme } = useTheme();
   const colors = Colors[scheme];
 
-  const [session, setSession]       = useState<Session | null>(null);
-  const [initialized, setInit]      = useState(false);
-  const [authScreen, setAuthScreen] = useState<'login' | 'signup' | 'forgot'>('login');
+  const [session, setSession]                     = useState<Session | null>(null);
+  const [initialized, setInit]                    = useState(false);
+  const [authScreen, setAuthScreen]               = useState<'login' | 'signup' | 'forgot'>('login');
   const [showPasswordReset, setShowPasswordReset] = useState(false);
-  const [banner, setBanner]         = useState<BannerPayload | null>(null);
-  const listenerRef = useRef<Notifications.EventSubscription | null>(null);
+  const [banner, setBanner]                       = useState<BannerPayload | null>(null);
+  const [completedSignal, setCompletedSignal]     = useState<{ routineIds: string[]; seq: number } | null>(null);
+  const [focusTabSignal, setFocusTabSignal]       = useState<{ tab: number; seq: number } | null>(null);
+
+  const sessionRef        = useRef<Session | null>(null);
+  sessionRef.current      = session;
+  const recentNotifsRef   = useRef<Map<string, number>>(new Map());
+  const handledRespIdsRef = useRef<Set<string>>(new Set());
+
+  // ── Notification action handlers (OS buttons & foreground banner) ────────────
+
+  const handleMarkRoutineDone = useCallback(async (routineId: string, routineText?: string) => {
+    const uid = sessionRef.current?.user?.id;
+    if (!uid) return;
+    await markRoutineCompletedFromNotification(uid, routineId);
+    setCompletedSignal({ routineIds: [routineId], seq: Date.now() });
+    setBanner({
+      title: 'Routine Completed',
+      body: routineText ? `"${routineText}" marked done for today!` : 'Marked done for today!',
+    });
+  }, []);
+
+  const handleSnoozeRoutine = useCallback(async (routineId: string, routineText?: string) => {
+    const label = routineText || 'Routine';
+    await snoozeRoutineAlarm(routineId, label, SNOOZE_MINUTES);
+    setBanner({
+      title: `Snoozed ${SNOOZE_MINUTES} min`,
+      body: `We'll remind you about "${label}" in ${SNOOZE_MINUTES} minutes.`,
+    });
+  }, []);
+
+  const handleNotificationResponse = useCallback(
+    async (response: Notifications.NotificationResponse) => {
+      const reqId    = response.notification.request.identifier;
+      const actionId = response.actionIdentifier;
+      const key      = `${reqId}:${actionId}`;
+      if (handledRespIdsRef.current.has(key)) return;
+      handledRespIdsRef.current.add(key);
+
+      const content     = response.notification.request.content;
+      const data        = (content.data ?? {}) as Record<string, unknown>;
+      const type        = typeof data.type === 'string' ? data.type : undefined;
+      const routineId   = typeof data.routineId === 'string' ? data.routineId : undefined;
+      const routineText =
+        typeof data.routineText === 'string'
+          ? data.routineText
+          : (content.title ?? 'Routine').replace(/^[⏰🔔💤🔥]\s*(Snoozed:\s*)?/, '');
+
+      if (actionId === ACTION_MARK_DONE) {
+        if (routineId) {
+          await handleMarkRoutineDone(routineId, routineText);
+        }
+        Notifications.dismissNotificationAsync(reqId).catch(() => {});
+        return;
+      }
+
+      if (actionId === ACTION_SNOOZE_10) {
+        if (routineId) {
+          await handleSnoozeRoutine(routineId, routineText);
+        }
+        Notifications.dismissNotificationAsync(reqId).catch(() => {});
+        return;
+      }
+
+      // Tapping an hourly Habit Inactivity notification opens Habits tab (Tab 1)
+      if (type === 'habit_nudge') {
+        setFocusTabSignal({ tab: 1, seq: Date.now() });
+        return;
+      }
+
+      // Default routine notification tap opens Home timeline (Tab 0)
+      setFocusTabSignal({ tab: 0, seq: Date.now() });
+      if (routineId && type === 'routine_alarm') {
+        setBanner({
+          title: content.title ?? `⏰ ${routineText}`,
+          body: content.body ?? 'Tap Mark Done or Snooze below.',
+          routineId,
+          routineText,
+          isAlarm: true,
+        });
+      }
+    },
+    [handleMarkRoutineDone, handleSnoozeRoutine],
+  );
+
+  // ── Core auth, deep links, and notification listeners ────────────────────────
 
   useEffect(() => {
-    requestPermissions().then(() => {
-      setupNotifications();
-    });
+    setupNotifications().catch(() => {});
 
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setInit(true);
-    });
+    supabase.auth
+      .getSession()
+      .then(({ data: { session: s } }) => {
+        setSession(s);
+        setInit(true);
+      })
+      .catch(() => setInit(true));
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
-      if (s) setSession(s);
+      setSession(s);
       if (event === 'PASSWORD_RECOVERY') {
         setShowPasswordReset(true);
       }
+      if (!s) {
+        setShowPasswordReset(false);
+      }
     });
 
-    // Show in-app banner when a notification arrives while the app is open.
-    // Background/closed notifications are handled by the OS automatically.
-    listenerRef.current = Notifications.addNotificationReceivedListener((notif) => {
-      const title = notif.request.content.title ?? '';
-      const body  = notif.request.content.body  ?? '';
-      if (title || body) setBanner({ title, body });
+    // Foreground arrival listener (suppresses habit inactivity nudges while user is in-app!)
+    const notifSub = Notifications.addNotificationReceivedListener((notif) => {
+      const content = notif.request.content;
+      const title   = content.title ?? '';
+      const body    = content.body  ?? '';
+      if (!title && !body) return;
+
+      const data            = (content.data ?? {}) as Record<string, unknown>;
+      const type            = typeof data.type === 'string' ? data.type : 'general';
+      const routineId       = typeof data.routineId === 'string' ? data.routineId : undefined;
+      const routineText     = typeof data.routineText === 'string' ? data.routineText : undefined;
+      const scheduledMinute = typeof data.scheduledMinute === 'string' ? data.scheduledMinute : undefined;
+
+      // Never show a "haven't visited app" habit nudge while the user IS inside the app
+      if (type === 'habit_nudge') {
+        return;
+      }
+
+      const now = Date.now();
+      const dedupeKey = `${type}:${routineId ?? 'none'}:${scheduledMinute ?? Math.floor(now / 60_000)}`;
+      const lastSeen = recentNotifsRef.current.get(dedupeKey);
+      if (lastSeen && now - lastSeen < DEDUPE_WINDOW_MS) {
+        return;
+      }
+      recentNotifsRef.current.set(dedupeKey, now);
+      if (recentNotifsRef.current.size > 40) {
+        for (const [k, ts] of recentNotifsRef.current.entries()) {
+          if (now - ts > DEDUPE_WINDOW_MS) recentNotifsRef.current.delete(k);
+        }
+      }
+
+      setBanner({
+        title,
+        body,
+        routineId,
+        routineText,
+        isAlarm: type === 'routine_alarm',
+      });
     });
 
-    // Handle deep links for email confirmation, Google sign-in, and password recovery.
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      handleNotificationResponse(response).catch(() => {});
+    });
+
     async function handleDeepLink(url: string | null) {
       if (!url) return;
       const { session: s, isRecovery } = await completeAuthFromUrl(url);
       if (s) setSession(s);
-      if (isRecovery) setShowPasswordReset(true);
+      if (isRecovery && s) setShowPasswordReset(true);
     }
 
-    // Handle link if app was opened cold from the confirmation email
     Linking.getInitialURL().then((url) => { if (url) handleDeepLink(url); });
-
-    // Handle link if app was already open
     const linkSub = Linking.addEventListener('url', ({ url }) => { if (url) handleDeepLink(url); });
 
     return () => {
       subscription.unsubscribe();
-      listenerRef.current?.remove();
+      notifSub.remove();
+      responseSub.remove();
       linkSub.remove();
     };
-  }, []);
+  }, [handleNotificationResponse]);
+
+  // ── Cold-start notification action handler ───────────────────────────────────
+
+  useEffect(() => {
+    if (!initialized || !session || Platform.OS === 'web') return;
+    const lastResponse = Notifications.getLastNotificationResponse();
+    if (lastResponse) {
+      handleNotificationResponse(lastResponse)
+        .catch(() => {})
+        .finally(() => {
+          Notifications.clearLastNotificationResponse();
+        });
+    }
+  }, [initialized, session, handleNotificationResponse]);
+
+  // ── Silent zero-config FCM registration, presence heartbeat & lockscreen sync ─
+
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+
+    // Register FCM token + timezone first, then mark presence so upserts never race
+    cancelLocalHabitNudges().catch(() => {});
+    registerPushTokenSilently(uid)
+      .then(() => markAppPresence(uid, true))
+      .catch(() => markAppPresence(uid, true).catch(() => {}));
+
+    // Sync any routines marked done from the native lockscreen AlarmActivity
+    syncPendingNativeCompletions(uid)
+      .then((ids) => {
+        if (ids.length > 0) setCompletedSignal({ routineIds: ids, seq: Date.now() });
+      })
+      .catch(() => {});
+
+    const tokenSub = Notifications.addPushTokenListener(() => {
+      registerPushTokenSilently(uid).catch(() => {});
+    });
+
+    // Heartbeat while active so server never fires the 1-hour habit inactivity rule while in-app
+    const heartbeat = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        markAppPresence(uid, true).catch(() => {});
+      }
+    }, PRESENCE_HEARTBEAT_MS);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        cancelLocalHabitNudges().catch(() => {});
+        markAppPresence(uid, true).catch(() => {});
+        syncPendingNativeCompletions(uid)
+          .then((ids) => {
+            if (ids.length > 0) setCompletedSignal({ routineIds: ids, seq: Date.now() });
+          })
+          .catch(() => {});
+      } else {
+        // User left app -> start the 1-hour inactivity clock from now
+        markAppPresence(uid, false).catch(() => {});
+      }
+    });
+
+    return () => {
+      clearInterval(heartbeat);
+      tokenSub.remove();
+      appStateSub.remove();
+    };
+  }, [session?.user?.id]);
+
+  // ── Android hardware back button for auth screens & password reset overlay ───
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showPasswordReset) {
+        setShowPasswordReset(false);
+        return true;
+      }
+      if (!session && authScreen !== 'login') {
+        setAuthScreen('login');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [showPasswordReset, session, authScreen]);
+
+  // ── Logout ───────────────────────────────────────────────────────────────────
 
   async function handleLogout() {
+    const uid = sessionRef.current?.user?.id;
+    if (uid) {
+      await clearPushToken(uid).catch(() => {});
+    }
+    await cancelAllNotificationsOnLogout().catch(() => {});
     setSession(null);
     setShowPasswordReset(false);
-    supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    supabase.auth.signOut().catch(() => {
+      supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    });
   }
 
   if (!initialized) {
@@ -120,7 +356,12 @@ function AppInner() {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
 
       {session ? (
-        <HomeScreen userId={session.user.id} onLogout={handleLogout} />
+        <HomeScreen
+          userId={session.user.id}
+          onLogout={handleLogout}
+          completedRoutineSignal={completedSignal}
+          focusTabSignal={focusTabSignal}
+        />
       ) : authScreen === 'signup' ? (
         <SignUpScreen onGoLogin={() => setAuthScreen('login')} />
       ) : authScreen === 'forgot' ? (
@@ -144,7 +385,12 @@ function AppInner() {
       )}
 
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-        <NotificationBanner notification={banner} onDismiss={() => setBanner(null)} />
+        <NotificationBanner
+          notification={banner}
+          onDismiss={() => setBanner(null)}
+          onMarkDone={handleMarkRoutineDone}
+          onSnooze={handleSnoozeRoutine}
+        />
       </View>
     </View>
   );

@@ -24,7 +24,9 @@ export default function ForgotPasswordScreen({ onBack }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
-  const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const topPad = Platform.OS === 'android'
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
+    : insets.top;
 
   const [email, setEmail]     = useState('');
   const [loading, setLoading] = useState(false);
@@ -84,7 +86,7 @@ export default function ForgotPasswordScreen({ onBack }: Props) {
 
   if (sent) {
     return (
-      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+      <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
         <TouchableOpacity style={[styles.backBtn, { marginLeft: s(Spacing.lg) }]} onPress={onBack}>
           <Ionicons name="arrow-back" size={s(22)} color={colors.text} />
         </TouchableOpacity>
@@ -139,7 +141,7 @@ export default function ForgotPasswordScreen({ onBack }: Props) {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
       <TouchableOpacity style={[styles.backBtn, { marginLeft: s(Spacing.lg) }]} onPress={onBack}>
         <Ionicons name="arrow-back" size={s(22)} color={colors.text} />
       </TouchableOpacity>

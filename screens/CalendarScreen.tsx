@@ -13,6 +13,7 @@ import { FontSize, Radius, Spacing } from '../constants/theme';
 import { type Routine, PERIODS } from '../types/routine';
 import { type CheckIn } from '../types/checkin';
 import ConfirmModal from '../components/ConfirmModal';
+import ActionSheetModal from '../components/ActionSheetModal';
 
 interface Props {
   routines: Routine[];
@@ -79,6 +80,7 @@ const STATUS_CFG: Record<string, { label: string; icon: keyof typeof Ionicons.gl
 };
 
 type DeleteTarget = { id: string; name: string; type: 'routine' | 'habit'; color?: string; icon?: string };
+type MenuTarget   = { id: string; name: string; type: 'routine' | 'habit'; color?: string; icon?: string };
 
 export default function CalendarScreen({
   routines, checkIns, scrollPadBottom,
@@ -93,7 +95,7 @@ export default function CalendarScreen({
   const [selDay,    setSelDay]    = useState(now.getDate());
   const [selMonth,  setSelMonth]  = useState(now.getMonth());
   const [selYear,   setSelYear]   = useState(now.getFullYear());
-  const [menuOpenId,   setMenuOpenId]   = useState<string | null>(null);
+  const [menuTarget,   setMenuTarget]   = useState<MenuTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
 
   const todayStr = toDateStr(now.getFullYear(), now.getMonth(), now.getDate());
@@ -113,7 +115,7 @@ export default function CalendarScreen({
   }
   function selectCell(cell: CalCell) {
     setSelDay(cell.day); setSelMonth(cell.month); setSelYear(cell.year);
-    setMenuOpenId(null);
+    setMenuTarget(null);
     if (!cell.current) { setViewYear(cell.year); setViewMonth(cell.month); }
   }
 
@@ -153,6 +155,21 @@ export default function CalendarScreen({
 
   return (
     <>
+      {/* ── Edit / Delete action sheet ────────────────────── */}
+      <ActionSheetModal
+        visible={menuTarget !== null}
+        title={menuTarget?.name ?? ''}
+        onClose={() => setMenuTarget(null)}
+        onEdit={() => {
+          if (!menuTarget) return;
+          if (menuTarget.type === 'routine') onEditRoutine(menuTarget.id);
+          else onEditCheckIn(menuTarget.id);
+        }}
+        onDelete={() => {
+          if (menuTarget) setDeleteTarget(menuTarget);
+        }}
+      />
+
       {/* ── Delete confirmation modal ─────────────────────── */}
       <ConfirmModal
         visible={deleteTarget !== null}
@@ -164,7 +181,6 @@ export default function CalendarScreen({
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        onScrollBeginDrag={() => setMenuOpenId(null)}
         contentContainerStyle={{ paddingBottom: scrollPadBottom, paddingHorizontal: s(Spacing.md + 4) }}
       >
         {/* ── Month header ─────────────────────────────────── */}
@@ -267,9 +283,8 @@ export default function CalendarScreen({
               const status  = routineStatus(r);
               const cfg     = STATUS_CFG[status];
               const period  = r.period ? PERIODS.find((p) => p.key === r.period) : null;
-              const isOpen  = menuOpenId === r.id;
               return (
-                <View key={r.id} style={{ zIndex: isOpen ? 20 : 1 }}>
+                <View key={r.id}>
                   <View style={[styles.itemCard, { backgroundColor: colors.surface }]}>
                     <View style={[styles.itemIcon, { backgroundColor: period ? period.bg : colors.primaryLight, width: s(44), height: s(44), borderRadius: s(22) }]}>
                       <Ionicons
@@ -295,25 +310,12 @@ export default function CalendarScreen({
                     </View>
                     <TouchableOpacity
                       style={styles.menuBtn}
-                      onPress={() => setMenuOpenId(isOpen ? null : r.id)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      onPress={() => setMenuTarget({ id: r.id, name: r.text, type: 'routine' })}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     >
                       <Ionicons name="ellipsis-vertical" size={s(16)} color={colors.textMuted} />
                     </TouchableOpacity>
                   </View>
-                  {isOpen && (
-                    <View style={[styles.dropdown, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                      <TouchableOpacity style={styles.dropdownItem} onPress={() => { setMenuOpenId(null); onEditRoutine(r.id); }}>
-                        <Ionicons name="pencil-outline" size={s(14)} color={colors.text} />
-                        <Text style={[styles.dropdownText, { color: colors.text, fontSize: s(FontSize.sm) }]}>Edit</Text>
-                      </TouchableOpacity>
-                      <View style={[styles.dropdownDivider, { backgroundColor: colors.border }]} />
-                      <TouchableOpacity style={styles.dropdownItem} onPress={() => { setMenuOpenId(null); setDeleteTarget({ id: r.id, name: r.text, type: 'routine' }); }}>
-                        <Ionicons name="trash-outline" size={s(14)} color="#EF4444" />
-                        <Text style={[styles.dropdownText, { color: '#EF4444', fontSize: s(FontSize.sm) }]}>Delete</Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
                 </View>
               );
             })}
@@ -327,14 +329,13 @@ export default function CalendarScreen({
             {scheduledHabits.map((ci) => {
               const status  = habitStatus(ci);
               const cfg     = STATUS_CFG[status];
-              const isOpen  = menuOpenId === ci.id;
               const progressLabel = isToday && status === 'in-progress'
                 ? `${ci.todayCount} / ${ci.targetCount} ${ci.description}`
                 : status === 'completed'
                 ? `${ci.targetCount} ${ci.description}`
                 : `Target: ${ci.targetCount} ${ci.description}`;
               return (
-                <View key={ci.id} style={{ zIndex: isOpen ? 20 : 1 }}>
+                <View key={ci.id}>
                   <View style={[styles.itemCard, { backgroundColor: colors.surface }]}>
                     <View style={[styles.itemIcon, { backgroundColor: ci.bgColor, width: s(44), height: s(44), borderRadius: s(22) }]}>
                       <Ionicons name={ci.icon as keyof typeof Ionicons.glyphMap} size={s(20)} color={ci.color} />
@@ -359,25 +360,12 @@ export default function CalendarScreen({
                     </View>
                     <TouchableOpacity
                       style={styles.menuBtn}
-                      onPress={() => setMenuOpenId(isOpen ? null : ci.id)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      onPress={() => setMenuTarget({ id: ci.id, name: ci.name, type: 'habit', color: ci.color, icon: ci.icon })}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     >
                       <Ionicons name="ellipsis-vertical" size={s(16)} color={colors.textMuted} />
                     </TouchableOpacity>
                   </View>
-                  {isOpen && (
-                    <View style={[styles.dropdown, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                      <TouchableOpacity style={styles.dropdownItem} onPress={() => { setMenuOpenId(null); onEditCheckIn(ci.id); }}>
-                        <Ionicons name="pencil-outline" size={s(14)} color={colors.text} />
-                        <Text style={[styles.dropdownText, { color: colors.text, fontSize: s(FontSize.sm) }]}>Edit</Text>
-                      </TouchableOpacity>
-                      <View style={[styles.dropdownDivider, { backgroundColor: colors.border }]} />
-                      <TouchableOpacity style={styles.dropdownItem} onPress={() => { setMenuOpenId(null); setDeleteTarget({ id: ci.id, name: ci.name, type: 'habit', color: ci.color, icon: ci.icon }); }}>
-                        <Ionicons name="trash-outline" size={s(14)} color="#EF4444" />
-                        <Text style={[styles.dropdownText, { color: '#EF4444', fontSize: s(FontSize.sm) }]}>Delete</Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
                 </View>
               );
             })}
@@ -436,16 +424,6 @@ const styles = StyleSheet.create({
   },
   statusText: { fontWeight: '700' },
   menuBtn: { padding: 4 },
-
-  dropdown: {
-    position: 'absolute', right: 8, top: 52,
-    width: 130, borderRadius: Radius.lg, borderWidth: 1,
-    overflow: 'hidden', elevation: 12,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.12, shadowRadius: 12,
-  },
-  dropdownItem: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.sm + 2, paddingHorizontal: Spacing.md },
-  dropdownText: { fontWeight: '600' },
-  dropdownDivider: { height: 1 },
 
   emptyAch: { alignItems: 'center', paddingVertical: Spacing.xxl, gap: Spacing.sm },
   emptyText: { fontWeight: '400', textAlign: 'center' },

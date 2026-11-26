@@ -26,9 +26,10 @@ interface Props {
   routines: Routine[];
   displayName: string;
   avatarUrl: string | null;
+  tagline?: string;
+  memberSince?: string | null;
   scrollPadBottom: number;
   onLogout: () => void;
-  onOpenSettings: () => void;
   onUpdateProfile: (displayName: string, avatarUrl?: string) => Promise<void>;
 }
 
@@ -67,7 +68,7 @@ function getInitials(name: string): string {
   return name.trim().split(/\s+/).map((w) => w[0]?.toUpperCase() ?? '').slice(0, 2).join('');
 }
 
-export default function ProfileScreen({ userId, routines, displayName, avatarUrl, scrollPadBottom, onLogout, onOpenSettings, onUpdateProfile }: Props) {
+export default function ProfileScreen({ userId, routines, displayName, avatarUrl, tagline, memberSince, scrollPadBottom, onLogout, onUpdateProfile }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
 
@@ -84,11 +85,12 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
   const allDates         = getAllDates(routines);
   const bestStreak       = getBestStreak(allDates);
   const totalCompletions = routines.reduce((n, r) => n + (r.completionHistory ?? []).length, 0);
+  const XP_PER_LEVEL     = 300;
   const totalXP          = totalCompletions * 50;
-  const level            = Math.floor(totalXP / 300) + 1;
-  const xpInLevel        = totalXP % 300;
-  const xpToNext         = level * 300;
-  const levelPct         = xpInLevel / 300;
+  const level            = Math.floor(totalXP / XP_PER_LEVEL) + 1;
+  const xpInLevel        = totalXP % XP_PER_LEVEL;
+  const levelPct         = xpInLevel / XP_PER_LEVEL;
+  const sinceYear        = memberSince ? new Date(memberSince + 'T00:00:00').getFullYear() : new Date().getFullYear();
 
   const RING        = s(100);
   const STROKE      = s(4);
@@ -128,7 +130,8 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
     try {
       const bytes    = base64ToUint8Array(result.assets[0].base64);
       const ext      = result.assets[0].mimeType?.includes('png') ? 'png' : 'jpg';
-      const path     = `${userId}/avatar_${Date.now()}.${ext}`;
+      // Overwrite fixed path per user so repeated uploads don't leak orphaned files
+      const path     = `${userId}/avatar.${ext}`;
       const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
 
       const { error: uploadError } = await supabase.storage
@@ -138,7 +141,7 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
       if (uploadError) throw uploadError;
 
       const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(path);
-      await onUpdateProfile(displayName, urlData.publicUrl);
+      await onUpdateProfile(displayName, `${urlData.publicUrl}?t=${Date.now()}`);
     } catch (e) {
       Alert.alert('Upload failed', 'Could not upload photo. Please try again.');
     } finally {
@@ -237,7 +240,7 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
           )}
 
           <Text style={[styles.profileSub, { color: colors.textMuted, fontSize: s(FontSize.sm) }]}>
-            Habit Builder • Since {new Date().getFullYear()}
+            {tagline || 'Habit Builder'} • Since {sinceYear}
           </Text>
         </View>
 
@@ -248,7 +251,7 @@ export default function ProfileScreen({ userId, routines, displayName, avatarUrl
               PROGRESS TO LEVEL {level + 1}
             </Text>
             <Text style={[styles.xpVal, { color: colors.primary, fontSize: s(FontSize.xs) }]}>
-              {xpInLevel} / {xpToNext} XP
+              {xpInLevel} / {XP_PER_LEVEL} XP
             </Text>
           </View>
           <View style={[styles.barTrack, { backgroundColor: colors.border }]}>

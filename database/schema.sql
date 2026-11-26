@@ -260,10 +260,18 @@ CREATE OR REPLACE FUNCTION handle_new_user()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public AS $$
 BEGIN
-  INSERT INTO profiles (id, display_name)
+  INSERT INTO profiles (id, display_name, avatar_url)
   VALUES (
     NEW.id,
-    COALESCE(NEW.raw_user_meta_data ->> 'name', 'Go Routine User')
+    COALESCE(
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
+      'Go Routine User'
+    ),
+    COALESCE(
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'avatar_url'), ''),
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'picture'), '')
+    )
   )
   ON CONFLICT (id) DO NOTHING;
 
@@ -281,18 +289,21 @@ CREATE OR REPLACE TRIGGER trg_on_auth_user_created
 
 
 -- ============================================================
--- 10. COMPUTED VIEWS
+-- 10. COMPUTED VIEWS (security_invoker = true enforces caller RLS)
 -- ============================================================
 
 -- 10a. Distinct dates on which a user completed at least one routine
 --      Base relation for all streak and XP calculations.
-CREATE OR REPLACE VIEW active_days AS
+CREATE OR REPLACE VIEW active_days
+WITH (security_invoker = true) AS
 SELECT DISTINCT user_id, completed_date
-FROM routine_completions;
+FROM routine_completions
+WHERE user_id = auth.uid();
 
 -- 10b. Total XP and level per user
 --      XP = 50 per routine completion; level threshold = 300 XP.
-CREATE OR REPLACE VIEW user_xp AS
+CREATE OR REPLACE VIEW user_xp
+WITH (security_invoker = true) AS
 SELECT
   user_id,
   COUNT(*)         * 50               AS total_xp,
@@ -300,20 +311,24 @@ SELECT
   (COUNT(*) * 50) % 300               AS xp_in_level,
   300 - ((COUNT(*) * 50) % 300)       AS xp_to_next
 FROM routine_completions
+WHERE user_id = auth.uid()
 GROUP BY user_id;
 
 -- 10c. Daily completion count per user — used by heatmap and weekly chart
-CREATE OR REPLACE VIEW daily_completion_summary AS
+CREATE OR REPLACE VIEW daily_completion_summary
+WITH (security_invoker = true) AS
 SELECT
   user_id,
   completed_date,
   COUNT(*)       AS completions,
   COUNT(*) * 50  AS xp_earned
 FROM routine_completions
+WHERE user_id = auth.uid()
 GROUP BY user_id, completed_date;
 
 -- 10d. Today's routine status for the current user — primary home-screen query
-CREATE OR REPLACE VIEW todays_routines AS
+CREATE OR REPLACE VIEW todays_routines
+WITH (security_invoker = true) AS
 SELECT
   r.id,
   r.name,
@@ -335,23 +350,23 @@ ORDER BY p.sort_order NULLS LAST, r.sort_order, r.start_time NULLS LAST;
 
 
 -- ============================================================
--- 11. SCALAR FUNCTIONS  (streak calculations)
+-- 11. SCALAR FUNCTIONS  (streak calculations — strictly scoped to auth.uid())
 -- ============================================================
 
 -- 11a. Current streak: consecutive days ending on today (or yesterday)
 CREATE OR REPLACE FUNCTION get_current_streak(p_user_id UUID)
 RETURNS INTEGER
-LANGUAGE SQL STABLE SECURITY INVOKER AS $$
+LANGUAGE SQL STABLE SECURITY INVOKER
+SET search_path = public AS $$
   WITH numbered AS (
     SELECT
       completed_date,
-      -- Subtract the row number (desc) from the date.
-      -- Consecutive dates produce the same value → same group.
       completed_date - (
         ROW_NUMBER() OVER (ORDER BY completed_date DESC)
       )::INTEGER AS grp
     FROM active_days
-    WHERE user_id = p_user_id
+    WHERE user_id = auth.uid()
+      AND user_id = p_user_id
       AND completed_date <= CURRENT_DATE
   ),
   groups AS (
@@ -359,7 +374,6 @@ LANGUAGE SQL STABLE SECURITY INVOKER AS $$
     FROM numbered
     GROUP BY grp
   )
-  -- Most recent group whose last day is today or yesterday
   SELECT COALESCE(
     (SELECT days FROM groups
      WHERE last_day >= CURRENT_DATE - 1
@@ -372,7 +386,8 @@ $$;
 -- 11b. All-time best streak
 CREATE OR REPLACE FUNCTION get_best_streak(p_user_id UUID)
 RETURNS INTEGER
-LANGUAGE SQL STABLE SECURITY INVOKER AS $$
+LANGUAGE SQL STABLE SECURITY INVOKER
+SET search_path = public AS $$
   WITH numbered AS (
     SELECT
       completed_date,
@@ -380,7 +395,8 @@ LANGUAGE SQL STABLE SECURITY INVOKER AS $$
         ROW_NUMBER() OVER (ORDER BY completed_date)
       )::INTEGER AS grp
     FROM active_days
-    WHERE user_id = p_user_id
+    WHERE user_id = auth.uid()
+      AND user_id = p_user_id
   )
   SELECT COALESCE(MAX(cnt), 0)::INTEGER
   FROM (SELECT COUNT(*) AS cnt FROM numbered GROUP BY grp) t;
@@ -395,7 +411,8 @@ RETURNS TABLE (
   xp_earned   INTEGER,
   is_ongoing  BOOLEAN
 )
-LANGUAGE SQL STABLE SECURITY INVOKER AS $$
+LANGUAGE SQL STABLE SECURITY INVOKER
+SET search_path = public AS $$
   WITH numbered AS (
     SELECT
       completed_date,
@@ -403,7 +420,8 @@ LANGUAGE SQL STABLE SECURITY INVOKER AS $$
         ROW_NUMBER() OVER (ORDER BY completed_date)
       )::INTEGER AS grp
     FROM active_days
-    WHERE user_id = p_user_id
+    WHERE user_id = auth.uid()
+      AND user_id = p_user_id
   ),
   streaks AS (
     SELECT
@@ -434,9 +452,11 @@ $$;
 ALTER TABLE period_types          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE milestone_definitions ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "period_types: public read" ON period_types;
 CREATE POLICY "period_types: public read"
   ON period_types FOR SELECT USING (TRUE);
 
+DROP POLICY IF EXISTS "milestone_definitions: public read" ON milestone_definitions;
 CREATE POLICY "milestone_definitions: public read"
   ON milestone_definitions FOR SELECT USING (TRUE);
 
@@ -449,22 +469,27 @@ ALTER TABLE routine_notification_ids  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_milestones           ENABLE ROW LEVEL SECURITY;
 
 -- profiles
+DROP POLICY IF EXISTS "profiles: own row" ON profiles;
 CREATE POLICY "profiles: own row"
-  ON profiles FOR ALL USING (id = auth.uid());
+  ON profiles FOR ALL USING (id = auth.uid()) WITH CHECK (id = auth.uid());
 
 -- notification_settings
+DROP POLICY IF EXISTS "notification_settings: own row" ON notification_settings;
 CREATE POLICY "notification_settings: own row"
-  ON notification_settings FOR ALL USING (user_id = auth.uid());
+  ON notification_settings FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
 -- routines
+DROP POLICY IF EXISTS "routines: own rows" ON routines;
 CREATE POLICY "routines: own rows"
-  ON routines FOR ALL USING (user_id = auth.uid());
+  ON routines FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
 -- routine_completions — user_id index makes this O(1) via the policy
+DROP POLICY IF EXISTS "routine_completions: own rows" ON routine_completions;
 CREATE POLICY "routine_completions: own rows"
-  ON routine_completions FOR ALL USING (user_id = auth.uid());
+  ON routine_completions FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
 -- routine_notification_ids — ownership via routines join
+DROP POLICY IF EXISTS "routine_notification_ids: own routines" ON routine_notification_ids;
 CREATE POLICY "routine_notification_ids: own routines"
   ON routine_notification_ids FOR ALL USING (
     EXISTS (
@@ -474,8 +499,9 @@ CREATE POLICY "routine_notification_ids: own routines"
   );
 
 -- user_milestones
+DROP POLICY IF EXISTS "user_milestones: own rows" ON user_milestones;
 CREATE POLICY "user_milestones: own rows"
-  ON user_milestones FOR ALL USING (user_id = auth.uid());
+  ON user_milestones FOR ALL USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 
 
 -- ============================================================

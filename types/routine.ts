@@ -33,4 +33,5 @@ export interface Routine {
   startNotifIds?: string[];      // current: one ID per scheduled day
   completionHistory?: string[]; // "YYYY-MM-DD" dates when completed
   recurrenceDays?: number[];    // 0=Mon…6=Sun; undefined/empty = every day
+  alarmEnabled?: boolean;       // default true; false = schedule only, no ringing alarm
 }

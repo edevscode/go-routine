@@ -1,6 +1,0 @@
-Place your icon.png, splash-icon.png, adaptive-icon.png, and favicon.png here.
-Recommended sizes:
-  icon.png          - 1024x1024
-  splash-icon.png   - 200x200 (centered on splash background)
-  adaptive-icon.png - 1024x1024
-  favicon.png       - 48x48

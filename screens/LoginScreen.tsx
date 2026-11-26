@@ -39,7 +39,9 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
   const [loading, setLoading]   = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
 
-  const statusH = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) : 0;
+  const topPad = Platform.OS === 'android'
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
+    : insets.top;
 
   async function handleSignIn() {
     setError('');
@@ -98,7 +100,7 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: statusH + insets.top }]}>
+    <View style={[styles.root, { backgroundColor: colors.background, paddingTop: topPad }]}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}

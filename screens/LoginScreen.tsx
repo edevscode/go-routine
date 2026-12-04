@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,8 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
-import { supabase } from '../lib/supabase';
+import { supabase, warmUpSupabaseConnection } from '../lib/supabase';
 import { completeAuthFromUrl } from '../utils/authLink';
+import { prefetchHomeData } from '../utils/cache';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -43,6 +44,17 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
     ? Math.max(insets.top, StatusBar.currentHeight ?? 24)
     : insets.top;
 
+  // Warm up Chrome Custom Tabs & Supabase TLS socket while user is on LoginScreen
+  useEffect(() => {
+    warmUpSupabaseConnection();
+    if (Platform.OS !== 'web') {
+      WebBrowser.warmUpAsync().catch(() => {});
+      return () => {
+        WebBrowser.coolDownAsync().catch(() => {});
+      };
+    }
+  }, []);
+
   async function handleSignIn() {
     setError('');
     if (!email.trim()) { setError('Please enter your email.'); return; }
@@ -50,20 +62,36 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
     if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
 
     setLoading(true);
-    const { error: err } = await supabase.auth.signInWithPassword({
-      email: email.trim().toLowerCase(),
-      password,
-    });
-    setLoading(false);
+    try {
+      const { data, error: err } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
 
-    if (err) {
-      setError(
-        err.message.toLowerCase().includes('invalid login credentials')
-          ? 'Incorrect email or password.'
-          : err.message,
-      );
+      if (err) {
+        setLoading(false);
+        const lower = err.message.toLowerCase();
+        setError(
+          lower.includes('invalid login credentials')
+            ? 'Incorrect email or password.'
+            : lower.includes('timed out') || lower.includes('network')
+              ? 'Connection timed out. Please check your Wi-Fi or try mobile data.'
+              : err.message,
+        );
+        return;
+      }
+
+      // Immediately start loading Home data before React swaps LoginScreen -> HomeScreen
+      if (data.session?.user?.id) {
+        prefetchHomeData(data.session.user.id);
+      } else {
+        setLoading(false);
+      }
+      // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
+    } catch {
+      setLoading(false);
+      setError('Connection timed out. Please check your Wi-Fi or try mobile data.');
     }
-    // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
   }
 
   async function handleGoogle() {
@@ -84,8 +112,10 @@ export default function LoginScreen({ onGoSignUp, onForgotPassword }: Props) {
       if (result.type !== 'success' || !result.url) return;
 
       const { session } = await completeAuthFromUrl(result.url);
-      if (!session) setError('Google sign-in failed. Please try again.');
+      if (!session) setError('Google sign-in failed. Please check your connection and try again.');
       // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
+    } catch {
+      setError('Connection timed out. Please check your Wi-Fi or try mobile data.');
     } finally {
       setGoogleLoading(false);
     }

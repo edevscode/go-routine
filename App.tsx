@@ -236,8 +236,19 @@ function AppInner() {
 
     async function handleDeepLink(url: string | null) {
       if (!url) return;
+      if (
+        !url.includes('auth-callback') &&
+        !url.includes('reset-password') &&
+        !url.includes('access_token=') &&
+        !url.includes('code=')
+      ) {
+        return;
+      }
       const { session: s, isRecovery } = await completeAuthFromUrl(url);
-      if (s) setSession(s);
+      if (s) {
+        prefetchHomeData(s.user.id);
+        setSession(s);
+      }
       if (isRecovery && s) setShowPasswordReset(true);
     }
 

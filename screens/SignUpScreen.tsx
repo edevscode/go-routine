@@ -16,8 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
-import { supabase } from '../lib/supabase';
+import { supabase, warmUpSupabaseConnection } from '../lib/supabase';
 import { completeAuthFromUrl } from '../utils/authLink';
+import { prefetchHomeData } from '../utils/cache';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
@@ -49,7 +50,16 @@ export default function SignUpScreen({ onGoLogin }: Props) {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+    warmUpSupabaseConnection();
+    if (Platform.OS !== 'web') {
+      WebBrowser.warmUpAsync().catch(() => {});
+    }
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (Platform.OS !== 'web') {
+        WebBrowser.coolDownAsync().catch(() => {});
+      }
+    };
   }, []);
 
   function startCooldown() {
@@ -91,24 +101,40 @@ export default function SignUpScreen({ onGoLogin }: Props) {
     if (!agreed) { setError('Please agree to the Terms & Conditions.'); return; }
 
     setLoading(true);
-    const { data, error: err } = await supabase.auth.signUp({
-      email: email.trim().toLowerCase(),
-      password,
-      options: {
-        data: { name: name.trim() },
-        emailRedirectTo: 'goroutine://auth-callback',
-      },
-    });
-    setLoading(false);
+    try {
+      const { data, error: err } = await supabase.auth.signUp({
+        email: email.trim().toLowerCase(),
+        password,
+        options: {
+          data: { name: name.trim() },
+          emailRedirectTo: 'goroutine://auth-callback',
+        },
+      });
 
-    if (err) { setError(err.message); return; }
+      if (err) {
+        setLoading(false);
+        const lower = err.message.toLowerCase();
+        setError(
+          lower.includes('timed out') || lower.includes('network')
+            ? 'Connection timed out. Please check your Wi-Fi or try mobile data.'
+            : err.message,
+        );
+        return;
+      }
 
-    if (!data.session) {
-      setSentEmail(email.trim().toLowerCase());
-      setConfirmed(true);
-      startCooldown();
+      if (!data.session) {
+        setLoading(false);
+        setSentEmail(email.trim().toLowerCase());
+        setConfirmed(true);
+        startCooldown();
+      } else {
+        prefetchHomeData(data.session.user.id);
+      }
+      // If session exists, App.tsx onAuthStateChange fires → HomeScreen shown automatically
+    } catch {
+      setLoading(false);
+      setError('Connection timed out. Please check your Wi-Fi or try mobile data.');
     }
-    // If session exists, App.tsx onAuthStateChange fires → HomeScreen shown automatically
   }
 
   async function handleGoogle() {
@@ -129,8 +155,10 @@ export default function SignUpScreen({ onGoLogin }: Props) {
       if (result.type !== 'success' || !result.url) return;
 
       const { session } = await completeAuthFromUrl(result.url);
-      if (!session) setError('Google sign-in failed. Please try again.');
+      if (!session) setError('Google sign-in failed. Please check your connection and try again.');
       // On success App.tsx's onAuthStateChange fires → HomeScreen shown automatically
+    } catch {
+      setError('Connection timed out. Please check your Wi-Fi or try mobile data.');
     } finally {
       setGoogleLoading(false);
     }

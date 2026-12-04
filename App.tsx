@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   AppState,
   BackHandler,
+  InteractionManager,
   Platform,
   ScrollView,
   StyleSheet,
@@ -22,6 +23,7 @@ import LoginScreen from './screens/LoginScreen';
 import SignUpScreen from './screens/SignUpScreen';
 import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
 import ResetPasswordScreen from './screens/ResetPasswordScreen';
+import { clearHomeCache, invalidateHomeCache, prefetchHomeData } from './utils/cache';
 import {
   ACTION_MARK_DONE,
   ACTION_SNOOZE_10,
@@ -32,7 +34,6 @@ import {
   markAppPresence,
   markRoutineCompletedFromNotification,
   registerPushTokenSilently,
-  setupNotifications,
   snoozeRoutineAlarm,
   syncPendingNativeCompletions,
 } from './utils/notifications';
@@ -90,6 +91,7 @@ function AppInner() {
     const uid = sessionRef.current?.user?.id;
     if (!uid) return;
     await markRoutineCompletedFromNotification(uid, routineId);
+    invalidateHomeCache(uid).catch(() => {});
     setCompletedSignal({ routineIds: [routineId], seq: Date.now() });
     setBanner({
       title: 'Routine Completed',
@@ -163,17 +165,22 @@ function AppInner() {
   // ── Core auth, deep links, and notification listeners ────────────────────────
 
   useEffect(() => {
-    setupNotifications().catch(() => {});
-
     supabase.auth
       .getSession()
       .then(({ data: { session: s } }) => {
+        if (s?.user?.id) {
+          // Kick off parallel Supabase data prefetch BEFORE HomeScreen even mounts
+          prefetchHomeData(s.user.id);
+        }
         setSession(s);
         setInit(true);
       })
       .catch(() => setInit(true));
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
+      if (s?.user?.id) {
+        prefetchHomeData(s.user.id);
+      }
       setSession(s);
       if (event === 'PASSWORD_RECOVERY') {
         setShowPasswordReset(true);
@@ -265,18 +272,27 @@ function AppInner() {
     const uid = session?.user?.id;
     if (!uid) return;
 
-    // Register FCM token + timezone first, then mark presence so upserts never race
-    cancelLocalHabitNudges().catch(() => {});
-    registerPushTokenSilently(uid)
-      .then(() => markAppPresence(uid, true))
-      .catch(() => markAppPresence(uid, true).catch(() => {}));
-
-    // Sync any routines marked done from the native lockscreen AlarmActivity
+    // Sync any routines marked done from the native lockscreen AlarmActivity (local read first)
     syncPendingNativeCompletions(uid)
       .then((ids) => {
-        if (ids.length > 0) setCompletedSignal({ routineIds: ids, seq: Date.now() });
+        if (ids.length > 0) {
+          invalidateHomeCache(uid).catch(() => {});
+          setCompletedSignal({ routineIds: ids, seq: Date.now() });
+        }
       })
       .catch(() => {});
+
+    // Defer FCM registration & channel setup until after first paint so startup network/bridge
+    // bandwidth goes 100% to loading and rendering the user's timeline first.
+    const deferredHandle = InteractionManager.runAfterInteractions(() => {
+      cancelLocalHabitNudges().catch(() => {});
+      registerPushTokenSilently(uid)
+        .then((synced) => {
+          // syncSettingsToServer already sets is_app_active=true; only fallback if registration skipped
+          if (!synced) markAppPresence(uid, true).catch(() => {});
+        })
+        .catch(() => markAppPresence(uid, true).catch(() => {}));
+    });
 
     const tokenSub = Notifications.addPushTokenListener(() => {
       registerPushTokenSilently(uid).catch(() => {});
@@ -295,7 +311,10 @@ function AppInner() {
         markAppPresence(uid, true).catch(() => {});
         syncPendingNativeCompletions(uid)
           .then((ids) => {
-            if (ids.length > 0) setCompletedSignal({ routineIds: ids, seq: Date.now() });
+            if (ids.length > 0) {
+              invalidateHomeCache(uid).catch(() => {});
+              setCompletedSignal({ routineIds: ids, seq: Date.now() });
+            }
           })
           .catch(() => {});
       } else {
@@ -305,6 +324,7 @@ function AppInner() {
     });
 
     return () => {
+      deferredHandle.cancel();
       clearInterval(heartbeat);
       tokenSub.remove();
       appStateSub.remove();
@@ -333,7 +353,10 @@ function AppInner() {
   async function handleLogout() {
     const uid = sessionRef.current?.user?.id;
     if (uid) {
-      await clearPushToken(uid).catch(() => {});
+      await Promise.all([
+        clearPushToken(uid).catch(() => {}),
+        clearHomeCache(uid).catch(() => {}),
+      ]);
     }
     await cancelAllNotificationsOnLogout().catch(() => {});
     setSession(null);

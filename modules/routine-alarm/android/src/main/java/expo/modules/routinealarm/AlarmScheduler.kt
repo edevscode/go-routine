@@ -92,15 +92,19 @@ object AlarmScheduler {
 
     AlarmStorage.getAllAlarms(context).forEach { existing ->
       if (!activeIds.contains(existing.routineId)) {
-        AlarmStorage.removeAlarm(context, existing.routineId)
         cancelIntent(context, am, existing.routineId, isSnooze = false)
         cancelIntent(context, am, existing.routineId, isSnooze = true)
       }
     }
 
+    // Persist the entire alarm map in a single non-blocking write instead of N disk commits
+    AlarmStorage.replaceAllAlarms(context, activeAlarms)
+
+    val now = System.currentTimeMillis()
     activeAlarms.forEach { alarm ->
       try {
-        scheduleAlarm(context, alarm)
+        val triggerAt = computeNextTriggerMillis(alarm.hour, alarm.minute, alarm.recurrenceDays, now)
+        armExactClock(context, alarm.routineId, alarm.title, triggerAt, isSnooze = false)
       } catch (e: Exception) {
         Log.w(TAG, "syncAlarms failed for ${alarm.routineId}: ${e.message}")
       }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -6,7 +6,9 @@ import {
   AppState,
   BackHandler,
   Image,
+  InteractionManager,
   Platform,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -18,21 +20,21 @@ import * as Notifications from 'expo-notifications';
 import { supabase } from '../lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import AddRoutineInput from '../components/AddRoutineInput';
-import AddCheckInModal from '../components/AddCheckInModal';
 import BottomNav from '../components/BottomNav';
 import TimelineItem from '../components/TimelineItem';
-import HabitsScreen from './HabitsScreen';
-import CalendarScreen from './CalendarScreen';
-import StatsScreen from './StatsScreen';
-import ProfileScreen from './ProfileScreen';
-import SettingsScreen from './SettingsScreen';
-import ChangePasswordScreen from './ChangePasswordScreen';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useScale } from '../hooks/useScale';
 import { FontSize, Radius, Spacing } from '../constants/theme';
 import { PERIODS, type Routine, type RoutinePeriod, type RoutineTime } from '../types/routine';
 import { type CheckIn } from '../types/checkin';
+import {
+  type CachedProfile,
+  fetchHomeData,
+  invalidateHomeCache,
+  readHomeCache,
+  toLocalDateStr,
+  writeHomeCache,
+} from '../utils/cache';
 import {
   cancelLocalHabitNudges,
   cancelRoutineNotifications,
@@ -44,20 +46,33 @@ import {
   scheduleRoutineNotifications,
 } from '../utils/notifications';
 
+// Lazy-load secondary tabs & modals so cold boot only evaluates Tab 0 + BottomNav;
+// we then prefetch these modules right after first paint so tab switches feel instant!
+const loadAddRoutineInput      = () => import('../components/AddRoutineInput');
+const loadAddCheckInModal      = () => import('../components/AddCheckInModal');
+const loadHabitsScreen         = () => import('./HabitsScreen');
+const loadCalendarScreen       = () => import('./CalendarScreen');
+const loadStatsScreen          = () => import('./StatsScreen');
+const loadProfileScreen        = () => import('./ProfileScreen');
+const loadSettingsScreen       = () => import('./SettingsScreen');
+const loadChangePasswordScreen = () => import('./ChangePasswordScreen');
+
+const AddRoutineInput      = lazy(loadAddRoutineInput);
+const AddCheckInModal      = lazy(loadAddCheckInModal);
+const HabitsScreen         = lazy(loadHabitsScreen);
+const CalendarScreen       = lazy(loadCalendarScreen);
+const StatsScreen          = lazy(loadStatsScreen);
+const ProfileScreen        = lazy(loadProfileScreen);
+const SettingsScreen       = lazy(loadSettingsScreen);
+const ChangePasswordScreen = lazy(loadChangePasswordScreen);
+
+// Lightweight 108×108 header icon (~5.7 KB vs 1024×1024 app icon)
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const AVATAR = require('../assets/icon.png') as number;
+const AVATAR = require('../assets/icon-header.png') as number;
 const PERIOD_ORDER: RoutinePeriod[] = ['morning', 'afternoon', 'evening', 'night'];
 
 function toDateStr(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function parseTime(timeStr: string): RoutineTime {
-  const [h, m] = timeStr.split(':').map(Number);
-  return { hour: h, minute: m };
+  return toLocalDateStr(d);
 }
 
 function fmtTime(t: RoutineTime): string {
@@ -96,7 +111,8 @@ export default function HomeScreen({
   const [routines, setRoutines]                 = useState<Routine[]>([]);
   const [checkIns, setCheckIns]                 = useState<CheckIn[]>([]);
   const [loading, setLoading]                   = useState(true);
-  const [profile, setProfile]                   = useState<{ displayName: string; avatarUrl: string | null; tagline: string; memberSince: string | null }>({
+  const [refreshing, setRefreshing]             = useState(false);
+  const [profile, setProfile]                   = useState<CachedProfile>({
     displayName: '',
     avatarUrl: null,
     tagline: 'Habit Builder',
@@ -106,6 +122,8 @@ export default function HomeScreen({
   const [showCheckInModal, setShowCheckInModal] = useState(false);
   const [editingRoutine, setEditingRoutine]     = useState<Routine | null>(null);
   const [editingCheckIn, setEditingCheckIn]     = useState<CheckIn | null>(null);
+  const [mountedRoutineModal, setMountedRoutineModal] = useState(false);
+  const [mountedCheckInModal, setMountedCheckInModal] = useState(false);
   const [activeTab, setActiveTab]               = useState(0);
   const [showSettings, setShowSettings]         = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
@@ -119,174 +137,151 @@ export default function HomeScreen({
   checkInsRef.current = checkIns;
   const inFlightCheckInsRef = useRef<Set<string>>(new Set());
   const lastLoadedDateRef = useRef<string>(toDateStr(new Date()));
+  const cacheHydratedRef  = useRef(false);
+  const lastFetchedAtRef  = useRef<number>(0);
 
-  // ─── initial load ────────────────────────────────────────────────────────────
+  // Lazy-mount modals only on first open (stays mounted after so exit animations stay smooth)
+  useEffect(() => {
+    if ((showAddModal || editingRoutine !== null) && !mountedRoutineModal) {
+      setMountedRoutineModal(true);
+    }
+  }, [showAddModal, editingRoutine, mountedRoutineModal]);
+
+  useEffect(() => {
+    if ((showCheckInModal || editingCheckIn !== null) && !mountedCheckInModal) {
+      setMountedCheckInModal(true);
+    }
+  }, [showCheckInModal, editingCheckIn, mountedCheckInModal]);
+
+  // Keep local TTL cache in sync after any user mutation (preserves last server fetch timestamp)
+  useEffect(() => {
+    if (!cacheHydratedRef.current) return;
+    writeHomeCache(userId, routines, checkIns, profile, {
+      fetchedAt: lastFetchedAtRef.current || Date.now(),
+      stale: false,
+    });
+  }, [userId, routines, checkIns, profile]);
+
+  // Prefetch secondary tab JS bundles & modals right after first paint so tab switching is instant
+  useEffect(() => {
+    if (loading) return;
+    const handle = InteractionManager.runAfterInteractions(() => {
+      loadHabitsScreen().catch(() => {});
+      loadCalendarScreen().catch(() => {});
+      loadAddRoutineInput().catch(() => {});
+      loadAddCheckInModal().catch(() => {});
+      setTimeout(() => {
+        loadStatsScreen().catch(() => {});
+        loadProfileScreen().catch(() => {});
+        loadSettingsScreen().catch(() => {});
+      }, 300);
+    });
+    return () => handle.cancel();
+  }, [loading]);
+
+  // Prefetch user avatar image into native image cache so Profile tab opens with zero flash
+  useEffect(() => {
+    if (profile.avatarUrl) {
+      Image.prefetch(profile.avatarUrl).catch(() => {});
+    }
+  }, [profile.avatarUrl]);
+
+  // ─── revalidate helper (shared by cold start, pull-to-refresh & stale foreground resume) ──
+
+  const syncFromServer = useCallback(
+    async (opts?: { force?: boolean; rescheduleAlarms?: boolean }) => {
+      const snap = await fetchHomeData(userId, { force: opts?.force });
+      cacheHydratedRef.current = true;
+      lastFetchedAtRef.current = snap.fetchedAt;
+      lastLoadedDateRef.current = snap.savedDate;
+      setRoutines(snap.routines);
+      setCheckIns(snap.checkIns);
+      setProfile(snap.profile);
+
+      if (opts?.rescheduleAlarms) {
+        InteractionManager.runAfterInteractions(() => {
+          rescheduleAllRoutines(snap.routines)
+            .then((notifIdMap) => {
+              if (Object.keys(notifIdMap).length === 0) return;
+              setRoutines((prev) =>
+                prev.map((r) => (notifIdMap[r.id] ? { ...r, startNotifIds: notifIdMap[r.id] } : r)),
+              );
+            })
+            .catch(() => {});
+        });
+      }
+    },
+    [userId],
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await invalidateHomeCache(userId);
+      await syncFromServer({ force: true, rescheduleAlarms: true });
+    } catch (e) {
+      console.warn('[HomeScreen] refresh error:', e);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [userId, syncFromServer]);
+
+  // ─── initial load (instant cache hydration + in-flight prefetched Supabase handoff) ──
 
   useEffect(() => {
     let cancelled = false;
 
     async function load() {
+      // 1. Paint cached data immediately (< 50 ms) while prefetched network request completes
+      const cachePromise = readHomeCache(userId).then((cached) => {
+        if (!cancelled && cached && !cacheHydratedRef.current) {
+          cacheHydratedRef.current = true;
+          lastFetchedAtRef.current = cached.snapshot.fetchedAt;
+          lastLoadedDateRef.current = cached.snapshot.savedDate;
+          setRoutines(cached.snapshot.routines);
+          setCheckIns(cached.snapshot.checkIns);
+          setProfile(cached.snapshot.profile);
+          setLoading(false);
+        }
+        return cached;
+      });
+
       try {
-        // Ensure profiles row exists so FK-dependent inserts never fail
-        await ensureUserProfile(userId);
-
-        // Active routines (with progressive fallback if optional migration columns aren't applied yet)
-        let rows: Array<Record<string, unknown>> | null = null;
-        const rRes = await supabase
-          .from('routines')
-          .select('id, name, period_id, start_time, recurrence_days, alarm_enabled, sort_order, created_at')
-          .eq('user_id', userId)
-          .eq('is_active', true)
-          .order('sort_order');
-
-        if (rRes.error && isMissingOptionalCol(rRes.error)) {
-          const mid = await supabase
-            .from('routines')
-            .select('id, name, period_id, start_time, recurrence_days, sort_order, created_at')
-            .eq('user_id', userId)
-            .eq('is_active', true)
-            .order('sort_order');
-          if (mid.error && isMissingOptionalCol(mid.error)) {
-            const base = await supabase
-              .from('routines')
-              .select('id, name, period_id, start_time, sort_order, created_at')
-              .eq('user_id', userId)
-              .eq('is_active', true)
-              .order('sort_order');
-            rows = (base.data as Array<Record<string, unknown>> | null) ?? [];
-          } else {
-            rows = (mid.data as Array<Record<string, unknown>> | null) ?? [];
-          }
-        } else {
-          rows = (rRes.data as Array<Record<string, unknown>> | null) ?? [];
-        }
-
-        // Last 90 days of completions
-        const since = new Date();
-        since.setDate(since.getDate() - 90);
-        const { data: comps } = await supabase
-          .from('routine_completions')
-          .select('routine_id, completed_date')
-          .eq('user_id', userId)
-          .gte('completed_date', toDateStr(since));
-
-        const today = toDateStr(new Date());
-
-        const loadedRoutines: Routine[] = rows.map((r) => ({
-          id: r.id as string,
-          text: r.name as string,
-          completed: (comps ?? []).some((c) => c.routine_id === r.id && c.completed_date === today),
-          createdAt: new Date(r.created_at as string),
-          period: (r.period_id as RoutinePeriod | null) ?? undefined,
-          startTime: r.start_time ? parseTime(r.start_time as string) : undefined,
-          recurrenceDays: (r.recurrence_days as number[] | null | undefined) ?? undefined,
-          alarmEnabled: r.alarm_enabled === undefined || r.alarm_enabled === null ? true : Boolean(r.alarm_enabled),
-          completionHistory: (comps ?? [])
-            .filter((c) => c.routine_id === r.id)
-            .map((c) => c.completed_date as string),
-        }));
-        if (!cancelled) setRoutines(loadedRoutines);
-
-        // Load check-ins with 30-day log history (with fallback if recurrence_days isn't migrated)
-        let ciRows: Array<Record<string, unknown>> | null = null;
-        const ciRes = await supabase
-          .from('check_ins')
-          .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, recurrence_days, sort_order, created_at')
-          .eq('user_id', userId)
-          .eq('is_active', true)
-          .order('sort_order');
-
-        if (ciRes.error && isMissingOptionalCol(ciRes.error)) {
-          const fallback = await supabase
-            .from('check_ins')
-            .select('id, name, description, icon, color, bg_color, target_count, xp_per_log, sort_order, created_at')
-            .eq('user_id', userId)
-            .eq('is_active', true)
-            .order('sort_order');
-          ciRows = (fallback.data as Array<Record<string, unknown>> | null) ?? [];
-        } else {
-          ciRows = (ciRes.data as Array<Record<string, unknown>> | null) ?? [];
-        }
-
-        const thirtyDaysAgo = new Date();
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-        const { data: allCiLogs } = await supabase
-          .from('check_in_logs')
-          .select('check_in_id, logged_date')
-          .eq('user_id', userId)
-          .gte('logged_date', toDateStr(thirtyDaysAgo));
-
-        const logCounts = new Map<string, number>();
-        (allCiLogs ?? []).forEach((l) => {
-          const key = `${l.check_in_id as string}::${l.logged_date as string}`;
-          logCounts.set(key, (logCounts.get(key) ?? 0) + 1);
-        });
-
-        const loadedCheckIns: CheckIn[] = ciRows.map((ci) => {
-          const id         = ci.id as string;
-          const todayCount = logCounts.get(`${id}::${today}`) ?? 0;
-          const target     = ci.target_count as number;
-          const completionHistory: string[] = [];
-          logCounts.forEach((count, key) => {
-            if (key.startsWith(`${id}::`) && count >= target) {
-              completionHistory.push(key.split('::')[1]);
-            }
-          });
-          return {
-            id,
-            name:           ci.name as string,
-            description:    ci.description as string,
-            icon:           ci.icon as string,
-            color:          ci.color as string,
-            bgColor:        ci.bg_color as string,
-            targetCount:    target,
-            xpPerLog:       ci.xp_per_log as number,
-            recurrenceDays: (ci.recurrence_days as number[] | null | undefined) ?? undefined,
-            todayCount,
-            completionHistory,
-            createdAt:      new Date(ci.created_at as string),
-          };
-        });
-
+        // Joins App.tsx's already in-flight prefetchHomeData(userId) request (zero duplicate call!)
+        const snap = await fetchHomeData(userId);
         if (!cancelled) {
-          setCheckIns(loadedCheckIns);
-          lastLoadedDateRef.current = today;
-        }
+          cacheHydratedRef.current = true;
+          lastFetchedAtRef.current = snap.fetchedAt;
+          lastLoadedDateRef.current = snap.savedDate;
+          setRoutines(snap.routines);
+          setCheckIns(snap.checkIns);
+          setProfile(snap.profile);
+          setLoading(false);
 
-        // Profile
-        const { data: prof } = await supabase
-          .from('profiles')
-          .select('display_name, avatar_url, tagline, member_since')
-          .eq('id', userId)
-          .maybeSingle();
-        if (!cancelled && prof) {
-          setProfile({
-            displayName: (prof.display_name as string) || '',
-            avatarUrl: (prof.avatar_url as string | null) ?? null,
-            tagline: (prof.tagline as string) || 'Habit Builder',
-            memberSince: (prof.member_since as string | null) ?? null,
+          InteractionManager.runAfterInteractions(() => {
+            if (cancelled) return;
+            rescheduleAllRoutines(snap.routines)
+              .then((notifIdMap) => {
+                if (cancelled || Object.keys(notifIdMap).length === 0) return;
+                setRoutines((prev) =>
+                  prev.map((r) => (notifIdMap[r.id] ? { ...r, startNotifIds: notifIdMap[r.id] } : r)),
+                );
+              })
+              .catch(() => {});
           });
         }
-
-        // Reschedule native full-screen routine alarms in the background
-        rescheduleAllRoutines(loadedRoutines)
-          .then((notifIdMap) => {
-            if (cancelled || Object.keys(notifIdMap).length === 0) return;
-            setRoutines((prev) =>
-              prev.map((r) => (notifIdMap[r.id] ? { ...r, startNotifIds: notifIdMap[r.id] } : r)),
-            );
-          })
-          .catch(() => {});
       } catch (e) {
         console.warn('[HomeScreen] load error:', e);
+        await cachePromise;
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
 
     load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [userId]);
 
   // Sync local UI state when user marks routine(s) done via notification or native AlarmActivity
@@ -333,7 +328,7 @@ export default function HomeScreen({
     return () => sub.remove();
   }, [showChangePassword, showSettings, activeTab]);
 
-  // Handle midnight rollover + hourly habit inactivity local fallback on app background/foreground
+  // Handle midnight rollover, stale-TTL cache revalidation & local habit nudge fallback
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
@@ -348,13 +343,27 @@ export default function HomeScreen({
             })),
           );
           setCheckIns((prev) => prev.map((c) => ({ ...c, todayCount: 0 })));
+          // Midnight crossed -> invalidate cache & refresh silently from server
+          invalidateHomeCache(userId)
+            .then(() => syncFromServer({ force: true }))
+            .catch(() => {});
+          return;
         }
+
+        // Revalidate silently if cache was invalidated or exceeded the 5-minute soft TTL
+        readHomeCache(userId)
+          .then((cached) => {
+            if (!cached || cached.stale) {
+              syncFromServer({ force: true }).catch(() => {});
+            }
+          })
+          .catch(() => {});
       } else {
         scheduleLocalHabitNudgesOnBackground(checkInsRef.current).catch(() => {});
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [userId, syncFromServer]);
 
   // ─── data helpers ────────────────────────────────────────────────────────────
 
@@ -449,15 +458,17 @@ export default function HomeScreen({
 
     // Sync to DB
     if (wasCompleted) {
-      await supabase.from('routine_completions')
+      const { error } = await supabase.from('routine_completions')
         .delete()
         .eq('routine_id', id)
         .eq('completed_date', today);
+      if (error) invalidateHomeCache(userId).catch(() => {});
     } else {
-      await supabase.from('routine_completions').upsert(
+      const { error } = await supabase.from('routine_completions').upsert(
         { routine_id: id, user_id: userId, completed_date: today },
         { onConflict: 'routine_id,completed_date' },
       );
+      if (error) invalidateHomeCache(userId).catch(() => {});
       Notifications.cancelScheduledNotificationAsync(routineSnoozeId(id)).catch(() => {});
       dismissPresentedNotificationsForRoutine(id).catch(() => {});
     }
@@ -471,8 +482,9 @@ export default function HomeScreen({
     if (error) {
       Alert.alert('Could not delete routine', error.message);
       if (target) setRoutines((prev) => [target, ...prev]);
+      invalidateHomeCache(userId).catch(() => {});
     }
-  }, []);
+  }, [userId]);
 
   const editRoutine = useCallback((id: string) => {
     const r = routinesRef.current.find((x) => x.id === id);
@@ -518,6 +530,7 @@ export default function HomeScreen({
       if (existing) {
         setRoutines((prev) => prev.map((r) => (r.id === id ? existing : r)));
       }
+      invalidateHomeCache(userId).catch(() => {});
       return;
     }
 
@@ -545,7 +558,7 @@ export default function HomeScreen({
         prev.map((r) => (r.id === id ? { ...r, startNotifIds: [] } : r)),
       );
     }
-  }, []);
+  }, [userId]);
 
   // ─── check-in helpers ────────────────────────────────────────────────────────
 
@@ -579,6 +592,7 @@ export default function HomeScreen({
         setCheckIns((prev) =>
           prev.map((c) => (c.id === id ? ci : c)),
         );
+        invalidateHomeCache(userId).catch(() => {});
       }
     } finally {
       inFlightCheckInsRef.current.delete(id);
@@ -633,8 +647,9 @@ export default function HomeScreen({
     if (error) {
       Alert.alert('Could not delete habit', error.message);
       if (target) setCheckIns((prev) => [...prev, target]);
+      invalidateHomeCache(userId).catch(() => {});
     }
-  }, []);
+  }, [userId]);
 
   const editCheckIn = useCallback((id: string) => {
     const ci = checkInsRef.current.find((c) => c.id === id);
@@ -669,8 +684,9 @@ export default function HomeScreen({
       if (existing) {
         setCheckIns((prev) => prev.map((c) => (c.id === id ? existing : c)));
       }
+      invalidateHomeCache(userId).catch(() => {});
     }
-  }, []);
+  }, [userId]);
 
   const updateProfile = useCallback(async (displayName: string, avatarUrl?: string) => {
     await ensureUserProfile(userId);
@@ -759,6 +775,14 @@ export default function HomeScreen({
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: BOTTOM_NAV_H + 80 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
         >
           {headerBlock}
 
@@ -939,14 +963,16 @@ export default function HomeScreen({
               </Text>
             </View>
           </View>
-          <HabitsScreen
-            checkIns={checkIns}
-            scrollPadBottom={BOTTOM_NAV_H + 80}
-            onLogCheckIn={logCheckIn}
-            onEditCheckIn={editCheckIn}
-            onDeleteCheckIn={deleteCheckIn}
-            onAddPress={() => setShowCheckInModal(true)}
-          />
+          <Suspense fallback={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.primary} /></View>}>
+            <HabitsScreen
+              checkIns={checkIns}
+              scrollPadBottom={BOTTOM_NAV_H + 80}
+              onLogCheckIn={logCheckIn}
+              onEditCheckIn={editCheckIn}
+              onDeleteCheckIn={deleteCheckIn}
+              onAddPress={() => setShowCheckInModal(true)}
+            />
+          </Suspense>
         </>
       )}
 
@@ -965,15 +991,17 @@ export default function HomeScreen({
               </Text>
             </View>
           </View>
-          <CalendarScreen
-            routines={routines}
-            checkIns={checkIns}
-            scrollPadBottom={BOTTOM_NAV_H + 80}
-            onEditRoutine={editRoutine}
-            onDeleteRoutine={deleteRoutine}
-            onEditCheckIn={editCheckIn}
-            onDeleteCheckIn={deleteCheckIn}
-          />
+          <Suspense fallback={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.primary} /></View>}>
+            <CalendarScreen
+              routines={routines}
+              checkIns={checkIns}
+              scrollPadBottom={BOTTOM_NAV_H + 80}
+              onEditRoutine={editRoutine}
+              onDeleteRoutine={deleteRoutine}
+              onEditCheckIn={editCheckIn}
+              onDeleteCheckIn={deleteCheckIn}
+            />
+          </Suspense>
         </>
       )}
 
@@ -987,7 +1015,9 @@ export default function HomeScreen({
               <Text style={[styles.appName, { color: colors.primary, fontSize: s(FontSize.md) }]}>Go Routine</Text>
             </View>
           </View>
-          <StatsScreen routines={routines} scrollPadBottom={BOTTOM_NAV_H + 80} />
+          <Suspense fallback={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.primary} /></View>}>
+            <StatsScreen routines={routines} scrollPadBottom={BOTTOM_NAV_H + 80} />
+          </Suspense>
         </>
       )}
 
@@ -1008,17 +1038,19 @@ export default function HomeScreen({
               <Ionicons name="settings-sharp" size={s(24)} color={colors.primary} />
             </TouchableOpacity>
           </View>
-          <ProfileScreen
-            userId={userId}
-            routines={routines}
-            displayName={profile.displayName}
-            avatarUrl={profile.avatarUrl}
-            tagline={profile.tagline}
-            memberSince={profile.memberSince}
-            scrollPadBottom={BOTTOM_NAV_H + 80}
-            onLogout={onLogout}
-            onUpdateProfile={updateProfile}
-          />
+          <Suspense fallback={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.primary} /></View>}>
+            <ProfileScreen
+              userId={userId}
+              routines={routines}
+              displayName={profile.displayName}
+              avatarUrl={profile.avatarUrl}
+              tagline={profile.tagline}
+              memberSince={profile.memberSince}
+              scrollPadBottom={BOTTOM_NAV_H + 80}
+              onLogout={onLogout}
+              onUpdateProfile={updateProfile}
+            />
+          </Suspense>
         </>
       )}
 
@@ -1042,19 +1074,23 @@ export default function HomeScreen({
         <BottomNav activeIndex={activeTab} onTabPress={setActiveTab} />
       </View>
 
-      <AddRoutineInput
-        visible={showAddModal || editingRoutine !== null}
-        editId={editingRoutine?.id}
-        initialValues={editingRoutine ? {
-          text: editingRoutine.text,
-          startTime: editingRoutine.startTime,
-          recurrenceDays: editingRoutine.recurrenceDays,
-          alarmEnabled: editingRoutine.alarmEnabled,
-        } : undefined}
-        onClose={() => { setShowAddModal(false); setEditingRoutine(null); }}
-        onAdd={addRoutine}
-        onSave={updateRoutine}
-      />
+      {mountedRoutineModal && (
+        <Suspense fallback={null}>
+          <AddRoutineInput
+            visible={showAddModal || editingRoutine !== null}
+            editId={editingRoutine?.id}
+            initialValues={editingRoutine ? {
+              text: editingRoutine.text,
+              startTime: editingRoutine.startTime,
+              recurrenceDays: editingRoutine.recurrenceDays,
+              alarmEnabled: editingRoutine.alarmEnabled,
+            } : undefined}
+            onClose={() => { setShowAddModal(false); setEditingRoutine(null); }}
+            onAdd={addRoutine}
+            onSave={updateRoutine}
+          />
+        </Suspense>
+      )}
 
       {/* ── Settings overlay ─────────────────────────── */}
       {showSettings && (
@@ -1070,39 +1106,47 @@ export default function HomeScreen({
             <Text style={[styles.appName, { color: colors.text, fontSize: s(FontSize.md) }]}>Settings</Text>
             <View style={{ width: s(36) }} />
           </View>
-          <SettingsScreen
-            scrollPadBottom={BOTTOM_NAV_H + 80}
-            onChangePassword={() => setShowChangePassword(true)}
-          />
+          <Suspense fallback={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.primary} /></View>}>
+            <SettingsScreen
+              scrollPadBottom={BOTTOM_NAV_H + 80}
+              onChangePassword={() => setShowChangePassword(true)}
+            />
+          </Suspense>
         </View>
       )}
 
       {/* ── Change password overlay ──────────────────── */}
       {showChangePassword && (
         <View style={[styles.settingsOverlay, { backgroundColor: colors.background, zIndex: 110 }]}>
-          <ChangePasswordScreen
-            onSuccess={() => setShowChangePassword(false)}
-            onBack={() => setShowChangePassword(false)}
-          />
+          <Suspense fallback={<View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={colors.primary} /></View>}>
+            <ChangePasswordScreen
+              onSuccess={() => setShowChangePassword(false)}
+              onBack={() => setShowChangePassword(false)}
+            />
+          </Suspense>
         </View>
       )}
 
-      <AddCheckInModal
-        visible={showCheckInModal || editingCheckIn !== null}
-        editId={editingCheckIn?.id}
-        initialValues={editingCheckIn ? {
-          name:          editingCheckIn.name,
-          description:   editingCheckIn.description,
-          icon:          editingCheckIn.icon,
-          color:         editingCheckIn.color,
-          bgColor:       editingCheckIn.bgColor,
-          targetCount:   editingCheckIn.targetCount,
-          recurrenceDays: editingCheckIn.recurrenceDays,
-        } : undefined}
-        onClose={() => { setShowCheckInModal(false); setEditingCheckIn(null); }}
-        onAdd={addCheckIn}
-        onSave={updateCheckIn}
-      />
+      {mountedCheckInModal && (
+        <Suspense fallback={null}>
+          <AddCheckInModal
+            visible={showCheckInModal || editingCheckIn !== null}
+            editId={editingCheckIn?.id}
+            initialValues={editingCheckIn ? {
+              name:          editingCheckIn.name,
+              description:   editingCheckIn.description,
+              icon:          editingCheckIn.icon,
+              color:         editingCheckIn.color,
+              bgColor:       editingCheckIn.bgColor,
+              targetCount:   editingCheckIn.targetCount,
+              recurrenceDays: editingCheckIn.recurrenceDays,
+            } : undefined}
+            onClose={() => { setShowCheckInModal(false); setEditingCheckIn(null); }}
+            onAdd={addCheckIn}
+            onSave={updateCheckIn}
+          />
+        </Suspense>
+      )}
     </View>
   );
 }

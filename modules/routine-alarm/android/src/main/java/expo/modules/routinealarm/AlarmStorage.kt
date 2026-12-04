@@ -32,29 +32,39 @@ object AlarmStorage {
 
   fun saveAlarm(context: Context, alarm: StoredAlarm) {
     val map = loadRawMap(context)
-    val obj = JSONObject().apply {
-      put("routineId", alarm.routineId)
-      put("title", alarm.title)
-      put("hour", alarm.hour)
-      put("minute", alarm.minute)
-      val daysArr = JSONArray()
-      alarm.recurrenceDays.forEach { daysArr.put(it) }
-      put("recurrenceDays", daysArr)
+    map.put(alarm.routineId, serializeAlarm(alarm))
+    prefs(context).edit().putString(KEY_ALARMS, map.toString()).apply()
+  }
+
+  /** Batched single-write replacement used by syncAlarms (avoids N disk writes on startup). */
+  fun replaceAllAlarms(context: Context, alarms: List<StoredAlarm>) {
+    val map = JSONObject()
+    alarms.forEach { alarm ->
+      map.put(alarm.routineId, serializeAlarm(alarm))
     }
-    map.put(alarm.routineId, obj)
-    prefs(context).edit().putString(KEY_ALARMS, map.toString()).commit()
+    prefs(context).edit().putString(KEY_ALARMS, map.toString()).apply()
   }
 
   fun removeAlarm(context: Context, routineId: String) {
     val map = loadRawMap(context)
     if (map.has(routineId)) {
       map.remove(routineId)
-      prefs(context).edit().putString(KEY_ALARMS, map.toString()).commit()
+      prefs(context).edit().putString(KEY_ALARMS, map.toString()).apply()
     }
   }
 
   fun clearAllAlarms(context: Context) {
-    prefs(context).edit().remove(KEY_ALARMS).commit()
+    prefs(context).edit().remove(KEY_ALARMS).apply()
+  }
+
+  private fun serializeAlarm(alarm: StoredAlarm): JSONObject = JSONObject().apply {
+    put("routineId", alarm.routineId)
+    put("title", alarm.title)
+    put("hour", alarm.hour)
+    put("minute", alarm.minute)
+    val daysArr = JSONArray()
+    alarm.recurrenceDays.forEach { daysArr.put(it) }
+    put("recurrenceDays", daysArr)
   }
 
   fun getAlarm(context: Context, routineId: String): StoredAlarm? {

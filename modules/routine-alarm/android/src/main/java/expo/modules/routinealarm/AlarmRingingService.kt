@@ -204,7 +204,8 @@ class AlarmRingingService : Service() {
     val header = if (isSnooze) "Snoozed Alarm • $title" else title
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setSmallIcon(R.drawable.ic_stat_goroutine)
+      .setColor(0xFF5E5CE6.toInt())
       .setContentTitle(header)
       .setContentText("Go Routine alarm ringing — tap to open or choose an action")
       .setCategory(NotificationCompat.CATEGORY_ALARM)

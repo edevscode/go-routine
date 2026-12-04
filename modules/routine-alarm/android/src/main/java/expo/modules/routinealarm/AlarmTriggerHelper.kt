@@ -196,7 +196,8 @@ object AlarmTriggerHelper {
 
     val header = if (isSnooze) "Snoozed Alarm • $title" else title
     val notification = NotificationCompat.Builder(context, FALLBACK_CHANNEL_ID)
-      .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setSmallIcon(R.drawable.ic_stat_goroutine)
+      .setColor(0xFF5E5CE6.toInt())
       .setContentTitle(header)
       .setContentText("Go Routine alarm — tap to open or choose Snooze / Stop")
       .setCategory(NotificationCompat.CATEGORY_ALARM)

@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import type { Routine, RoutineTime } from '../types/routine';
@@ -28,8 +29,11 @@ export const SNOOZE_MINUTES    = 10;
 
 const LEGACY_CHANNELS = ['routine-alarm', 'routine-confirm', 'daily-reminder-v2', 'habit-nudge-v1'];
 const MAX_LOCAL_HABIT_NUDGE_SLOTS = 36;
+const LOCAL_HABIT_NUDGES_COUNT_KEY = '@go_routine_local_habit_nudge_count';
 
 let hasRegisteredFcmToken = false;
+let localHabitNudgeCountCache: number | null = null;
+const ensuredProfileUsers = new Set<string>();
 
 export function getDeviceTimezone(): string {
   try {
@@ -54,51 +58,53 @@ Notifications.setNotificationHandler({
 });
 
 let setupDone = false;
+let setupPromise: Promise<void> | null = null;
 
 export async function setupNotifications(): Promise<void> {
-  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'web' || setupDone) return;
+  if (setupPromise) return setupPromise;
 
-  try {
-    if (Platform.OS === 'android') {
-      // Habit Check-In Reminders: standard notification channel (USAGE_NOTIFICATION, never ALARM)
-      await Notifications.setNotificationChannelAsync(HABIT_CHANNEL_ID, {
-        name: 'Habit Check-In Reminders',
-        description: 'Hourly notifications when you have incomplete habits and have not visited the app',
-        importance: Notifications.AndroidImportance.HIGH,
-        enableVibrate: true,
-        vibrationPattern: [0, 180],
-        enableLights: true,
-        lightColor: '#5E5CE6',
-        sound: 'default',
-        bypassDnd: false,
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-        audioAttributes: {
-          usage: Notifications.AndroidAudioUsage.NOTIFICATION,
-          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
-        },
-      });
-
-      // Only register the Expo alarm channel when native full-screen AlarmRingingService is absent
-      if (!isNativeAlarmAvailable()) {
-        await Notifications.setNotificationChannelAsync(ALARM_CHANNEL_ID, {
-          name: 'Routine Alarms',
-          description: 'Alarms for your scheduled daily routines',
-          importance: Notifications.AndroidImportance.MAX,
+  setupPromise = (async () => {
+    try {
+      if (Platform.OS === 'android') {
+        // Habit Check-In Reminders: standard notification channel (USAGE_NOTIFICATION, never ALARM)
+        await Notifications.setNotificationChannelAsync(HABIT_CHANNEL_ID, {
+          name: 'Habit Check-In Reminders',
+          description: 'Hourly notifications when you have incomplete habits and have not visited the app',
+          importance: Notifications.AndroidImportance.HIGH,
           enableVibrate: true,
-          vibrationPattern: [0, 400, 200, 400, 200, 600],
+          vibrationPattern: [0, 180],
           enableLights: true,
           lightColor: '#5E5CE6',
           sound: 'default',
+          bypassDnd: false,
           lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-          bypassDnd: true,
           audioAttributes: {
-            usage: Notifications.AndroidAudioUsage.ALARM,
+            usage: Notifications.AndroidAudioUsage.NOTIFICATION,
             contentType: Notifications.AndroidAudioContentType.SONIFICATION,
           },
         });
-      }
 
-      if (!setupDone) {
+        // Only register the Expo alarm channel when native full-screen AlarmRingingService is absent
+        if (!isNativeAlarmAvailable()) {
+          await Notifications.setNotificationChannelAsync(ALARM_CHANNEL_ID, {
+            name: 'Routine Alarms',
+            description: 'Alarms for your scheduled daily routines',
+            importance: Notifications.AndroidImportance.MAX,
+            enableVibrate: true,
+            vibrationPattern: [0, 400, 200, 400, 200, 600],
+            enableLights: true,
+            lightColor: '#5E5CE6',
+            sound: 'default',
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+            bypassDnd: true,
+            audioAttributes: {
+              usage: Notifications.AndroidAudioUsage.ALARM,
+              contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+            },
+          });
+        }
+
         const channelsToClean = isNativeAlarmAvailable()
           ? [...LEGACY_CHANNELS, ALARM_CHANNEL_ID]
           : LEGACY_CHANNELS;
@@ -108,28 +114,30 @@ export async function setupNotifications(): Promise<void> {
           ),
         );
       }
+
+      await Notifications.setNotificationCategoryAsync(ALARM_CATEGORY_ID, [
+        {
+          identifier: ACTION_MARK_DONE,
+          buttonTitle: '✓ Mark Done',
+          options: { opensAppToForeground: true },
+        },
+        {
+          identifier: ACTION_SNOOZE_10,
+          buttonTitle: `Snooze ${SNOOZE_MINUTES}m`,
+          options: { opensAppToForeground: true },
+        },
+      ]).catch(() => {});
+
+      setupDone = true;
+    } catch (e) {
+      console.warn('[notifications] setup failed:', e);
+    } finally {
+      setupPromise = null;
     }
+  })();
 
-    await Notifications.setNotificationCategoryAsync(ALARM_CATEGORY_ID, [
-      {
-        identifier: ACTION_MARK_DONE,
-        buttonTitle: '✓ Mark Done',
-        options: { opensAppToForeground: true },
-      },
-      {
-        identifier: ACTION_SNOOZE_10,
-        buttonTitle: `Snooze ${SNOOZE_MINUTES}m`,
-        options: { opensAppToForeground: true },
-      },
-    ]).catch(() => {});
-
-    setupDone = true;
-  } catch (e) {
-    console.warn('[notifications] setup failed:', e);
-  }
+  return setupPromise;
 }
-
-setupNotifications().catch(() => {});
 
 export async function requestPermissions(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
@@ -192,22 +200,29 @@ function getExpoProjectId(): string | undefined {
   return extra?.eas?.projectId ?? Constants.easConfig?.projectId;
 }
 
+export function markProfileEnsured(userId: string): void {
+  ensuredProfileUsers.add(userId);
+}
+
 export async function ensureUserProfile(userId: string): Promise<void> {
+  if (ensuredProfileUsers.has(userId)) return;
   try {
-    await supabase
+    const { error } = await supabase
       .from('profiles')
       .upsert({ id: userId }, { onConflict: 'id', ignoreDuplicates: true });
+    if (!error) ensuredProfileUsers.add(userId);
   } catch {
     // Ignore transient network errors
   }
 }
 
-// Silently registers Expo/FCM push token + timezone + platform in Supabase
-export async function registerPushTokenSilently(userId: string): Promise<void> {
+// Silently registers Expo/FCM push token + timezone + platform + active presence in Supabase.
+// Returns true if server settings (including is_app_active = true) were synced cleanly.
+export async function registerPushTokenSilently(userId: string): Promise<boolean> {
   try {
     await setupNotifications();
     const granted = await requestPermissions();
-    if (!granted) return;
+    if (!granted) return false;
 
     await ensureUserProfile(userId);
     const timezone = getDeviceTimezone();
@@ -215,22 +230,24 @@ export async function registerPushTokenSilently(userId: string): Promise<void> {
     if (Platform.OS === 'web' || !Device.isDevice) {
       hasRegisteredFcmToken = false;
       await syncSettingsToServer(userId, null, timezone);
-      return;
+      return true;
     }
 
     const projectId = getExpoProjectId();
     if (!projectId) {
       hasRegisteredFcmToken = false;
       await syncSettingsToServer(userId, null, timezone);
-      return;
+      return true;
     }
 
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
     hasRegisteredFcmToken = Boolean(token);
     await syncSettingsToServer(userId, token, timezone);
+    return true;
   } catch (e: unknown) {
     hasRegisteredFcmToken = false;
     console.warn('[notifications] push registration failed:', e instanceof Error ? e.message : String(e));
+    return false;
   }
 }
 
@@ -312,6 +329,7 @@ export async function markAppPresence(userId: string, active: boolean): Promise<
 
 export async function clearPushToken(userId: string): Promise<void> {
   hasRegisteredFcmToken = false;
+  ensuredProfileUsers.delete(userId);
   await supabase
     .from('notification_settings')
     .update({ expo_push_token: null, is_app_active: false })
@@ -580,8 +598,19 @@ function isCheckInScheduledOnDate(ci: CheckIn, date: Date): boolean {
 export async function cancelLocalHabitNudges(): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
+    if (localHabitNudgeCountCache === null) {
+      const saved = await AsyncStorage.getItem(LOCAL_HABIT_NUDGES_COUNT_KEY);
+      localHabitNudgeCountCache = saved ? Math.min(MAX_LOCAL_HABIT_NUDGE_SLOTS, Number(saved) || 0) : 0;
+    }
+    // Fast path: 0 native bridge calls when no local habit nudges were scheduled (FCM active)
+    if (localHabitNudgeCountCache <= 0) return;
+
+    const countToCancel = localHabitNudgeCountCache;
+    localHabitNudgeCountCache = 0;
+    await AsyncStorage.removeItem(LOCAL_HABIT_NUDGES_COUNT_KEY).catch(() => {});
+
     await Promise.all(
-      Array.from({ length: MAX_LOCAL_HABIT_NUDGE_SLOTS }, (_, slot) =>
+      Array.from({ length: countToCancel }, (_, slot) =>
         Notifications.cancelScheduledNotificationAsync(habitNudgeId(slot)).catch(() => {}),
       ),
     );
@@ -677,10 +706,17 @@ export async function scheduleLocalHabitNudgesOnBackground(checkIns: CheckIn[]):
       }).catch(() => {});
     }
   }
+
+  if (slot > 0) {
+    localHabitNudgeCountCache = slot;
+    await AsyncStorage.setItem(LOCAL_HABIT_NUDGES_COUNT_KEY, String(slot)).catch(() => {});
+  }
 }
 
 export async function cancelAllNotificationsOnLogout(): Promise<void> {
   if (Platform.OS === 'web') return;
+  localHabitNudgeCountCache = 0;
+  await AsyncStorage.removeItem(LOCAL_HABIT_NUDGES_COUNT_KEY).catch(() => {});
   await cancelAllNativeRoutineAlarms();
   await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
   await Notifications.dismissAllNotificationsAsync().catch(() => {});

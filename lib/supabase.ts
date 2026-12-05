@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type Session } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const URL = process.env.EXPO_PUBLIC_SUPABASE_URL!;
@@ -9,6 +9,15 @@ const RETRYABLE_TIMEOUT_MS = 6_500;
 const WRITE_TIMEOUT_MS     = 15_000;
 const MAX_RETRY_ATTEMPTS   = 3;
 const WARMUP_COOLDOWN_MS   = 30_000;
+const EXPIRY_BUFFER_MS     = 60_000;
+
+export const SUPABASE_AUTH_STORAGE_KEY = (() => {
+  try {
+    return `sb-${new globalThis.URL(URL).hostname.split('.')[0]}-auth-token`;
+  } catch {
+    return '';
+  }
+})();
 
 let lastWarmupAt = 0;
 
@@ -130,9 +139,41 @@ export function warmUpSupabaseConnection(): void {
   ).catch(() => {});
 }
 
+/**
+ * Reads the persisted Supabase session straight from AsyncStorage with ZERO
+ * network calls. Unlike `supabase.auth.getSession()`, this never blocks cold
+ * boot waiting for a network refresh when the 1-hour JWT expired overnight.
+ */
+export async function readCachedSession(): Promise<Session | null> {
+  if (!SUPABASE_AUTH_STORAGE_KEY) return null;
+  try {
+    const raw = await AsyncStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Session> | null;
+    if (
+      parsed &&
+      typeof parsed.access_token === 'string' &&
+      typeof parsed.refresh_token === 'string' &&
+      parsed.user &&
+      typeof parsed.user.id === 'string'
+    ) {
+      return parsed as Session;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isSessionExpiringSoon(session: Session | null): boolean {
+  if (!session?.expires_at) return true;
+  return session.expires_at * 1000 - Date.now() < EXPIRY_BUFFER_MS;
+}
+
 export const supabase = createClient(URL, KEY, {
   auth: {
     storage: AsyncStorage,
+    storageKey: SUPABASE_AUTH_STORAGE_KEY || undefined,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,

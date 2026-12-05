@@ -80,10 +80,10 @@ SET search_path = public AS $$
     );
 $$;
 
--- 4. Hourly Habit Inactivity Nudge RPC (service_role only):
---    Triggers every 1 hour while the user is NOT actively using the app
+-- 4. 4-Hour Habit Inactivity Nudge RPC (service_role only):
+--    Triggers every 4 hours while the user is NOT actively using the app
 --    and still has >= 1 incomplete scheduled habit for today.
---    Uses 59-minute threshold so pg_cron's 1-minute ticks never drift later each hour.
+--    Uses 239-minute threshold so pg_cron's 1-minute ticks never drift later each cycle.
 --    Resets automatically whenever the user opens/uses the app, and rolls over
 --    into every new calendar day automatically.
 CREATE OR REPLACE FUNCTION get_due_habit_nudges()
@@ -109,11 +109,11 @@ SET search_path = public AS $$
         ns.is_app_active = TRUE
         AND ns.last_app_visit_at > NOW() - INTERVAL '6 minutes'
       )
-      -- At least 1 hour (~59m to prevent pg_cron tick drift) since last visit & last nudge
+      -- At least 4 hours (~239m to prevent pg_cron tick drift) since last visit & last nudge
       AND NOW() - GREATEST(
         ns.last_app_visit_at,
         COALESCE(ns.last_habit_nudge_at, to_timestamp(0))
-      ) >= INTERVAL '59 minutes'
+      ) >= INTERVAL '239 minutes'
   ),
   pending_habits AS (
     SELECT

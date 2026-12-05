@@ -28,6 +28,7 @@ export const ACTION_SNOOZE_10  = 'SNOOZE_10';
 export const SNOOZE_MINUTES    = 10;
 
 const LEGACY_CHANNELS = ['routine-alarm', 'routine-confirm', 'daily-reminder-v2', 'habit-nudge-v1'];
+const HABIT_NUDGE_INTERVAL_MS = 4 * 60 * 60 * 1000; // Every 4 hours (avoids notification flooding)
 const MAX_LOCAL_HABIT_NUDGE_SLOTS = 36;
 const LOCAL_HABIT_NUDGES_COUNT_KEY = '@go_routine_local_habit_nudge_count';
 
@@ -70,7 +71,7 @@ export async function setupNotifications(): Promise<void> {
         // Habit Check-In Reminders: standard notification channel (USAGE_NOTIFICATION, never ALARM)
         await Notifications.setNotificationChannelAsync(HABIT_CHANNEL_ID, {
           name: 'Habit Check-In Reminders',
-          description: 'Hourly notifications when you have incomplete habits and have not visited the app',
+          description: 'Periodic notifications (every 4 hours) when you have incomplete habits and have not visited the app',
           importance: Notifications.AndroidImportance.HIGH,
           enableVibrate: true,
           vibrationPattern: [0, 180],
@@ -295,7 +296,7 @@ async function syncSettingsToServer(
   }
 }
 
-// Track active vs background app visits for the 1-hour habit inactivity rule
+// Track active vs background app visits for the 4-hour habit inactivity rule
 export async function markAppPresence(userId: string, active: boolean): Promise<void> {
   try {
     const nowIso = new Date().toISOString();
@@ -587,7 +588,7 @@ export async function rescheduleAllRoutines(
   return idMap;
 }
 
-// ── Habits 1-Hour Inactivity Reminder (Local offline fallback when FCM not active) ──
+// ── Habits 4-Hour Inactivity Reminder (Local offline fallback when FCM not active) ──
 
 function isCheckInScheduledOnDate(ci: CheckIn, date: Date): boolean {
   if (!ci.recurrenceDays || ci.recurrenceDays.length === 0) return true;
@@ -620,10 +621,10 @@ export async function cancelLocalHabitNudges(): Promise<void> {
 }
 
 // Called when the app moves to background/inactive:
-// - If FCM push token is registered, Supabase pg_cron drives the exact 1-hour inactivity
+// - If FCM push token is registered, Supabase pg_cron drives the exact 4-hour inactivity
 //   rule across today AND every subsequent day with zero duplicates.
-// - If no FCM token is registered (e.g., offline / simulator), schedules local hourly
-//   triggers from +1h until end of today AND throughout tomorrow.
+// - If no FCM token is registered (e.g., offline / simulator), schedules local 4-hour
+//   triggers from +4h until end of today AND throughout tomorrow (8 AM, 12 PM, 4 PM, 8 PM).
 export async function scheduleLocalHabitNudgesOnBackground(checkIns: CheckIn[]): Promise<void> {
   if (Platform.OS === 'web') return;
   await cancelLocalHabitNudges();
@@ -640,18 +641,18 @@ export async function scheduleLocalHabitNudgesOnBackground(checkIns: CheckIn[]):
 
   let slot = 0;
 
-  // Schedule hourly for the rest of today (+1h, +2h, ... up to 23:59 today)
+  // Schedule every 4 hours for the rest of today (+4h, +8h, ... up to 23:59 today)
   if (todayIncomplete.length > 0) {
     const endOfToday = new Date(now);
     endOfToday.setHours(23, 59, 59, 999);
 
-    const next = new Date(now.getTime() + 60 * 60 * 1000);
+    const next = new Date(now.getTime() + HABIT_NUDGE_INTERVAL_MS);
     while (next <= endOfToday && slot < MAX_LOCAL_HABIT_NUDGE_SLOTS) {
       const rem = todayIncomplete.length;
       const body =
         rem === 1
-          ? `You haven't visited Go Routine in an hour — "${todayIncomplete[0].name}" is still waiting today!`
-          : `You haven't visited Go Routine in an hour — ${rem} habits still waiting today!`;
+          ? `You haven't visited Go Routine in 4 hours — "${todayIncomplete[0].name}" is still waiting today!`
+          : `You haven't visited Go Routine in 4 hours — ${rem} habits still waiting today!`;
 
       await Notifications.scheduleNotificationAsync({
         identifier: habitNudgeId(slot++),
@@ -669,11 +670,11 @@ export async function scheduleLocalHabitNudgesOnBackground(checkIns: CheckIn[]):
         },
       }).catch(() => {});
 
-      next.setTime(next.getTime() + 60 * 60 * 1000);
+      next.setTime(next.getTime() + HABIT_NUDGE_INTERVAL_MS);
     }
   }
 
-  // Also roll over into tomorrow (hourly) in case the user doesn't open the app next day
+  // Also roll over into tomorrow (every 4 hours: 8 AM, 12 PM, 4 PM, 8 PM)
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   const tomorrowHabits = checkIns.filter((ci) => isCheckInScheduledOnDate(ci, tomorrow));
@@ -684,10 +685,10 @@ export async function scheduleLocalHabitNudgesOnBackground(checkIns: CheckIn[]):
         ? `New day! "${tomorrowHabits[0].name}" is waiting for your check-in.`
         : `New day! You have ${rem} habits waiting for your check-in.`;
 
-    for (let h = 1; h <= 23 && slot < MAX_LOCAL_HABIT_NUDGE_SLOTS; h++) {
+    for (let h = 8; h <= 20 && slot < MAX_LOCAL_HABIT_NUDGE_SLOTS; h += 4) {
       const dt = new Date(tomorrow);
       dt.setHours(h, 0, 0, 0);
-      if (dt.getTime() <= now.getTime() + 60 * 60 * 1000) continue;
+      if (dt.getTime() <= now.getTime() + HABIT_NUDGE_INTERVAL_MS) continue;
 
       await Notifications.scheduleNotificationAsync({
         identifier: habitNudgeId(slot++),

@@ -18,7 +18,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon-adaptive.png",
-        "backgroundColor": "#4F3BD9"
+        "backgroundColor": "#060814"
       },
       "package": "com.goroutine.app",
       "permissions": [

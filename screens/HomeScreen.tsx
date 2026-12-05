@@ -30,6 +30,7 @@ import { type CheckIn } from '../types/checkin';
 import {
   type CachedProfile,
   fetchHomeData,
+  getMemoryHomeCache,
   invalidateHomeCache,
   readHomeCache,
   toLocalDateStr,
@@ -92,6 +93,8 @@ interface HomeProps {
   onLogout: () => void;
   completedRoutineSignal?: { routineIds: string[]; seq: number } | null;
   focusTabSignal?: { tab: number; seq: number } | null;
+  authReadySeq?: number;
+  authCheckDone?: boolean;
 }
 
 function isMissingOptionalCol(err: { message?: string } | null): boolean {
@@ -104,20 +107,32 @@ export default function HomeScreen({
   onLogout,
   completedRoutineSignal,
   focusTabSignal,
+  authReadySeq = 0,
+  authCheckDone = false,
 }: HomeProps) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const insets = useSafeAreaInsets();
-  const [routines, setRoutines]                 = useState<Routine[]>([]);
-  const [checkIns, setCheckIns]                 = useState<CheckIn[]>([]);
-  const [loading, setLoading]                   = useState(true);
-  const [refreshing, setRefreshing]             = useState(false);
-  const [profile, setProfile]                   = useState<CachedProfile>({
-    displayName: '',
-    avatarUrl: null,
-    tagline: 'Habit Builder',
-    memberSince: null,
-  });
+  // Hydrate synchronously from memoryCache (pre-warmed during App.tsx boot) so frame 1
+  // renders the full timeline immediately with ZERO loading spinner!
+  const initialCacheRef = useRef(getMemoryHomeCache(userId));
+  const [routines, setRoutines] = useState<Routine[]>(
+    () => initialCacheRef.current?.snapshot.routines ?? [],
+  );
+  const [checkIns, setCheckIns] = useState<CheckIn[]>(
+    () => initialCacheRef.current?.snapshot.checkIns ?? [],
+  );
+  const [loading, setLoading] = useState<boolean>(() => !initialCacheRef.current);
+  const [refreshing, setRefreshing] = useState(false);
+  const [profile, setProfile] = useState<CachedProfile>(
+    () =>
+      initialCacheRef.current?.snapshot.profile ?? {
+        displayName: '',
+        avatarUrl: null,
+        tagline: 'Habit Builder',
+        memberSince: null,
+      },
+  );
   const [showAddModal, setShowAddModal]         = useState(false);
   const [showCheckInModal, setShowCheckInModal] = useState(false);
   const [editingRoutine, setEditingRoutine]     = useState<Routine | null>(null);
@@ -136,9 +151,11 @@ export default function HomeScreen({
   const checkInsRef = useRef<CheckIn[]>([]);
   checkInsRef.current = checkIns;
   const inFlightCheckInsRef = useRef<Set<string>>(new Set());
-  const lastLoadedDateRef = useRef<string>(toDateStr(new Date()));
-  const cacheHydratedRef  = useRef(false);
-  const lastFetchedAtRef  = useRef<number>(0);
+  const lastLoadedDateRef = useRef<string>(
+    initialCacheRef.current?.snapshot.savedDate ?? toDateStr(new Date()),
+  );
+  const cacheHydratedRef  = useRef(Boolean(initialCacheRef.current));
+  const lastFetchedAtRef  = useRef<number>(initialCacheRef.current?.snapshot.fetchedAt ?? 0);
 
   // Lazy-mount modals only on first open (stays mounted after so exit animations stay smooth)
   useEffect(() => {
@@ -226,14 +243,14 @@ export default function HomeScreen({
     }
   }, [userId, syncFromServer]);
 
-  // ─── initial load (instant cache hydration + in-flight prefetched Supabase handoff) ──
+  // ─── initial load (instant cache hydration + silent sync once live JWT is ready) ──
 
+  // Fallback disk cache read in case HomeScreen mounted without memoryCache pre-warmed
   useEffect(() => {
+    if (cacheHydratedRef.current) return;
     let cancelled = false;
-
-    async function load() {
-      // 1. Paint cached data immediately (< 50 ms) while prefetched network request completes
-      const cachePromise = readHomeCache(userId).then((cached) => {
+    readHomeCache(userId)
+      .then((cached) => {
         if (!cancelled && cached && !cacheHydratedRef.current) {
           cacheHydratedRef.current = true;
           lastFetchedAtRef.current = cached.snapshot.fetchedAt;
@@ -243,9 +260,25 @@ export default function HomeScreen({
           setProfile(cached.snapshot.profile);
           setLoading(false);
         }
-        return cached;
-      });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
+  // Silent server sync whenever a valid/refreshed JWT is ready (never blocks frame 1 paint)
+  useEffect(() => {
+    let cancelled = false;
+
+    // Wait for background JWT refresh if cached token was expired on boot;
+    // if auth check finished offline with no cache, still clear the spinner cleanly.
+    if (authReadySeq === 0) {
+      if (authCheckDone) setLoading(false);
+      return;
+    }
+
+    async function sync() {
       try {
         // Joins App.tsx's already in-flight prefetchHomeData(userId) request (zero duplicate call!)
         const snap = await fetchHomeData(userId);
@@ -272,17 +305,16 @@ export default function HomeScreen({
         }
       } catch (e) {
         console.warn('[HomeScreen] load error:', e);
-        await cachePromise;
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
 
-    load();
+    sync();
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, authReadySeq, authCheckDone]);
 
   // Sync local UI state when user marks routine(s) done via notification or native AlarmActivity
   useEffect(() => {

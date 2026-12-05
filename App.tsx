@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -17,13 +17,15 @@ import { type Session } from '@supabase/supabase-js';
 import * as Notifications from 'expo-notifications';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import { supabase } from './lib/supabase';
+import { isSessionExpiringSoon, readCachedSession, supabase } from './lib/supabase';
 import HomeScreen from './screens/HomeScreen';
-import LoginScreen from './screens/LoginScreen';
-import SignUpScreen from './screens/SignUpScreen';
-import ForgotPasswordScreen from './screens/ForgotPasswordScreen';
-import ResetPasswordScreen from './screens/ResetPasswordScreen';
-import { clearHomeCache, invalidateHomeCache, prefetchHomeData } from './utils/cache';
+import { clearHomeCache, invalidateHomeCache, prefetchHomeData, readHomeCache } from './utils/cache';
+
+// Lazy-load auth screens so logged-in cold boot skips parsing unused auth UI modules
+const LoginScreen          = lazy(() => import('./screens/LoginScreen'));
+const SignUpScreen         = lazy(() => import('./screens/SignUpScreen'));
+const ForgotPasswordScreen = lazy(() => import('./screens/ForgotPasswordScreen'));
+const ResetPasswordScreen  = lazy(() => import('./screens/ResetPasswordScreen'));
 import {
   ACTION_MARK_DONE,
   ACTION_SNOOZE_10,
@@ -74,6 +76,8 @@ function AppInner() {
 
   const [session, setSession]                     = useState<Session | null>(null);
   const [initialized, setInit]                    = useState(false);
+  const [authReadySeq, setAuthReadySeq]           = useState(0);
+  const [authCheckDone, setAuthCheckDone]         = useState(false);
   const [authScreen, setAuthScreen]               = useState<'login' | 'signup' | 'forgot'>('login');
   const [showPasswordReset, setShowPasswordReset] = useState(false);
   const [banner, setBanner]                       = useState<BannerPayload | null>(null);
@@ -141,7 +145,7 @@ function AppInner() {
         return;
       }
 
-      // Tapping an hourly Habit Inactivity notification opens Habits tab (Tab 1)
+      // Tapping a 4-hour Habit Inactivity notification opens Habits tab (Tab 1)
       if (type === 'habit_nudge') {
         setFocusTabSignal({ tab: 1, seq: Date.now() });
         return;
@@ -165,28 +169,85 @@ function AppInner() {
   // ── Core auth, deep links, and notification listeners ────────────────────────
 
   useEffect(() => {
-    supabase.auth
-      .getSession()
-      .then(({ data: { session: s } }) => {
-        if (s?.user?.id) {
-          // Kick off parallel Supabase data prefetch BEFORE HomeScreen even mounts
-          prefetchHomeData(s.user.id);
+    let active = true;
+
+    // 1. INSTANT LOCAL BOOT (< 30 ms, ZERO network wait!):
+    // Read persisted session + cached Home data directly from AsyncStorage so cold launch
+    // paints the user's timeline immediately even when the 1-hour JWT expired overnight
+    // or Wi-Fi is slow/offline.
+    readCachedSession()
+      .then(async (cached) => {
+        if (!active) return;
+        if (cached?.user?.id) {
+          // Warm memoryCache before mounting HomeScreen so frame 1 renders with zero spinner
+          await readHomeCache(cached.user.id).catch(() => null);
+          if (!active) return;
+          const freshToken = !isSessionExpiringSoon(cached);
+          if (freshToken) {
+            prefetchHomeData(cached.user.id);
+            setAuthReadySeq((n) => n + 1);
+          }
+          setSession(cached);
         }
-        setSession(s);
         setInit(true);
       })
-      .catch(() => setInit(true));
+      .catch(() => {
+        if (active) setInit(true);
+      });
+
+    // 2. NON-BLOCKING LIVE AUTH REFRESH:
+    // Refresh an expired JWT silently in the background; never kick out an offline user
+    // on transient network timeouts — only clear session if Supabase actually revoked it.
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session: liveSession }, error }) => {
+        if (!active) return;
+        if (liveSession?.user?.id) {
+          prefetchHomeData(liveSession.user.id);
+          setSession(liveSession);
+          setAuthReadySeq((n) => n + 1);
+          setInit(true);
+        } else {
+          // Only drop to LoginScreen if the refresh token was explicitly rejected / cleared from disk
+          const stillOnDisk = await readCachedSession();
+          if (!active) return;
+          const errStatus = (error as { status?: number } | null)?.status;
+          const errMsg = (error?.message ?? '').toLowerCase();
+          const isRevoked =
+            !stillOnDisk ||
+            errStatus === 400 ||
+            errStatus === 401 ||
+            errMsg.includes('invalid refresh token') ||
+            errMsg.includes('refresh_token_not_found') ||
+            errMsg.includes('invalid_grant');
+          if (isRevoked) {
+            setSession(null);
+          }
+          setInit(true);
+        }
+      })
+      .catch(() => {
+        if (active) setInit(true);
+      })
+      .finally(() => {
+        if (active) setAuthCheckDone(true);
+      });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
       if (s?.user?.id) {
         prefetchHomeData(s.user.id);
+        setSession(s);
+        if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
+          setAuthReadySeq((n) => n + 1);
+        }
+        setInit(true);
+      } else if (event === 'SIGNED_OUT') {
+        setSession(null);
+        setShowPasswordReset(false);
+        setInit(true);
       }
-      setSession(s);
       if (event === 'PASSWORD_RECOVERY') {
         setShowPasswordReset(true);
-      }
-      if (!s) {
-        setShowPasswordReset(false);
       }
     });
 
@@ -248,6 +309,7 @@ function AppInner() {
       if (s) {
         prefetchHomeData(s.user.id);
         setSession(s);
+        setAuthReadySeq((n) => n + 1);
       }
       if (isRecovery && s) setShowPasswordReset(true);
     }
@@ -256,6 +318,7 @@ function AppInner() {
     const linkSub = Linking.addEventListener('url', ({ url }) => { if (url) handleDeepLink(url); });
 
     return () => {
+      active = false;
       subscription.unsubscribe();
       notifSub.remove();
       responseSub.remove();
@@ -309,7 +372,7 @@ function AppInner() {
       registerPushTokenSilently(uid).catch(() => {});
     });
 
-    // Heartbeat while active so server never fires the 1-hour habit inactivity rule while in-app
+    // Heartbeat while active so server never fires the 4-hour habit inactivity rule while in-app
     const heartbeat = setInterval(() => {
       if (AppState.currentState === 'active') {
         markAppPresence(uid, true).catch(() => {});
@@ -319,6 +382,18 @@ function AppInner() {
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         cancelLocalHabitNudges().catch(() => {});
+        // If the cached session was still expired from an offline cold start, refresh silently now
+        if (isSessionExpiringSoon(sessionRef.current)) {
+          supabase.auth
+            .getSession()
+            .then(({ data: { session: refreshed } }) => {
+              if (refreshed?.user?.id) {
+                setSession(refreshed);
+                setAuthReadySeq((n) => n + 1);
+              }
+            })
+            .catch(() => {});
+        }
         markAppPresence(uid, true).catch(() => {});
         syncPendingNativeCompletions(uid)
           .then((ids) => {
@@ -329,7 +404,7 @@ function AppInner() {
           })
           .catch(() => {});
       } else {
-        // User left app -> start the 1-hour inactivity clock from now
+        // User left app -> start the 4-hour inactivity clock from now
         markAppPresence(uid, false).catch(() => {});
       }
     });
@@ -371,6 +446,7 @@ function AppInner() {
     }
     await cancelAllNotificationsOnLogout().catch(() => {});
     setSession(null);
+    setAuthReadySeq(0);
     setShowPasswordReset(false);
     supabase.auth.signOut().catch(() => {
       supabase.auth.signOut({ scope: 'local' }).catch(() => {});
@@ -395,26 +471,46 @@ function AppInner() {
           onLogout={handleLogout}
           completedRoutineSignal={completedSignal}
           focusTabSignal={focusTabSignal}
+          authReadySeq={authReadySeq}
+          authCheckDone={authCheckDone}
         />
-      ) : authScreen === 'signup' ? (
-        <SignUpScreen onGoLogin={() => setAuthScreen('login')} />
-      ) : authScreen === 'forgot' ? (
-        <ForgotPasswordScreen onBack={() => setAuthScreen('login')} />
       ) : (
-        <LoginScreen
-          onGoSignUp={() => setAuthScreen('signup')}
-          onForgotPassword={() => setAuthScreen('forgot')}
-        />
+        <Suspense
+          fallback={
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+          }
+        >
+          {authScreen === 'signup' ? (
+            <SignUpScreen onGoLogin={() => setAuthScreen('login')} />
+          ) : authScreen === 'forgot' ? (
+            <ForgotPasswordScreen onBack={() => setAuthScreen('login')} />
+          ) : (
+            <LoginScreen
+              onGoSignUp={() => setAuthScreen('signup')}
+              onForgotPassword={() => setAuthScreen('forgot')}
+            />
+          )}
+        </Suspense>
       )}
 
       {/* Password reset overlay — shown after user taps the recovery email link */}
       {showPasswordReset && (
         <View style={[StyleSheet.absoluteFill, { zIndex: 999, elevation: 999 }]}>
-          <ResetPasswordScreen
-            title="Set New Password"
-            onSuccess={() => { setShowPasswordReset(false); setAuthScreen('login'); }}
-            onBack={() => setShowPasswordReset(false)}
-          />
+          <Suspense
+            fallback={
+              <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+                <ActivityIndicator size="large" color={colors.primary} />
+              </View>
+            }
+          >
+            <ResetPasswordScreen
+              title="Set New Password"
+              onSuccess={() => { setShowPasswordReset(false); setAuthScreen('login'); }}
+              onBack={() => setShowPasswordReset(false)}
+            />
+          </Suspense>
         </View>
       )}
 

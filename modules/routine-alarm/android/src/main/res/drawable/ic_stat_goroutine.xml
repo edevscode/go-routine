@@ -3,33 +3,12 @@
   android:height="24dp"
   android:viewportWidth="24"
   android:viewportHeight="24">
-  <!-- Go Routine Brand Silhouette: matches app icon (twin angled alarm bell bars + circular ring + bold checkmark) -->
-  <!-- Left alarm bell bar -->
+  <!-- Go Routine Official Brand Silhouette: Obsidian Kinetic "G-Loop" Ribbon Arrow -->
+  <!-- Exact 1:1 coordinate match with assets/notification-icon.png -->
   <path
-    android:fillColor="#00000000"
-    android:strokeColor="#FFFFFF"
-    android:strokeWidth="2.25"
-    android:strokeLineCap="round"
-    android:pathData="M4.1,6.4 L7.2,3.4" />
-  <!-- Right alarm bell bar -->
+    android:fillColor="#FFFFFF"
+    android:pathData="M17.79,6.25 A8.6,8.6 0 1,0 17.37,18.19 L21.6,12.0 L19.3,9.5 L16.2,9.5 L18.3,12.0 L14.81,15.79 A5.1,5.1 0 1,1 15.19,8.59 Z" />
   <path
-    android:fillColor="#00000000"
-    android:strokeColor="#FFFFFF"
-    android:strokeWidth="2.25"
-    android:strokeLineCap="round"
-    android:pathData="M16.8,3.4 L19.9,6.4" />
-  <!-- Main routine clock ring (center 12, 13.5, radius 7.2) -->
-  <path
-    android:fillColor="#00000000"
-    android:strokeColor="#FFFFFF"
-    android:strokeWidth="2.3"
-    android:pathData="M12,6.3 A7.2,7.2 0 1,1 11.99,6.3 Z" />
-  <!-- Bold centered Go checkmark -->
-  <path
-    android:fillColor="#00000000"
-    android:strokeColor="#FFFFFF"
-    android:strokeWidth="2.35"
-    android:strokeLineCap="round"
-    android:strokeLineJoin="round"
-    android:pathData="M8.7,13.7 L10.9,15.9 L15.4,11.2" />
+    android:fillColor="#FFFFFF"
+    android:pathData="M9.9,9.5 L14.9,9.5 L17.0,12.0 L14.9,14.5 L9.9,14.5 L11.6,12.0 Z" />
 </vector>

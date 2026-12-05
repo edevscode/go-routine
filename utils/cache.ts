@@ -30,8 +30,8 @@ interface StoredHomeCache {
 }
 
 const CACHE_VERSION = 2;
-export const CACHE_STALE_TTL_MS = 5 * 60 * 1000;       // 5 min: revalidate in background
-const CACHE_HARD_EXPIRE_MS      = 24 * 60 * 60 * 1000; // 24 hours: discard stale snapshot
+export const CACHE_STALE_TTL_MS = 5 * 60 * 1000;            // 5 min: revalidate in background
+const CACHE_HARD_EXPIRE_MS      = 30 * 24 * 60 * 60 * 1000; // 30 days: always paint instantly, revalidate silently
 
 // In-memory hot cache + in-flight request deduplication (enables instant prefetch handoff)
 const memoryCache = new Map<string, { snapshot: HomeDataSnapshot; stale: boolean }>();
@@ -80,10 +80,13 @@ async function fetchActiveRoutinesRows(userId: string): Promise<Array<Record<str
         .eq('user_id', userId)
         .eq('is_active', true)
         .order('sort_order');
+      if (base.error) throw base.error;
       return (base.data as Array<Record<string, unknown>> | null) ?? [];
     }
+    if (mid.error) throw mid.error;
     return (mid.data as Array<Record<string, unknown>> | null) ?? [];
   }
+  if (rRes.error) throw rRes.error;
   return (rRes.data as Array<Record<string, unknown>> | null) ?? [];
 }
 
@@ -102,9 +105,40 @@ async function fetchActiveCheckInsRows(userId: string): Promise<Array<Record<str
       .eq('user_id', userId)
       .eq('is_active', true)
       .order('sort_order');
+    if (fallback.error) throw fallback.error;
     return (fallback.data as Array<Record<string, unknown>> | null) ?? [];
   }
+  if (ciRes.error) throw ciRes.error;
   return (ciRes.data as Array<Record<string, unknown>> | null) ?? [];
+}
+
+/**
+ * Synchronous read from the in-memory hot cache (populated during App.tsx's boot
+ * disk read), allowing HomeScreen to render cached routines on frame 1 with zero spinner.
+ */
+export function getMemoryHomeCache(
+  userId: string,
+): { snapshot: HomeDataSnapshot; stale: boolean } | null {
+  const mem = memoryCache.get(userId);
+  if (!mem) return null;
+  if (Date.now() - mem.snapshot.fetchedAt >= CACHE_HARD_EXPIRE_MS) {
+    memoryCache.delete(userId);
+    return null;
+  }
+  const today = toLocalDateStr();
+  const sameDay = mem.snapshot.savedDate === today;
+  const adjusted: HomeDataSnapshot = sameDay
+    ? mem.snapshot
+    : {
+        ...mem.snapshot,
+        savedDate: today,
+        routines: mem.snapshot.routines.map((r) => ({
+          ...r,
+          completed: (r.completionHistory ?? []).includes(today),
+        })),
+        checkIns: mem.snapshot.checkIns.map((c) => ({ ...c, todayCount: 0 })),
+      };
+  return { snapshot: adjusted, stale: isCacheStale(mem.snapshot, mem.stale) };
 }
 
 export function isCacheStale(snapshot: HomeDataSnapshot, explicitlyStale = false): boolean {
@@ -289,6 +323,10 @@ export function fetchHomeData(
         .eq('id', userId)
         .maybeSingle(),
     ]);
+
+    if (compsRes.error) throw compsRes.error;
+    if (ciLogsRes.error) throw ciLogsRes.error;
+    if (profRes.error) throw profRes.error;
 
     const compsByRoutine = new Map<string, string[]>();
     const completedTodaySet = new Set<string>();

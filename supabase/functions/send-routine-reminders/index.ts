@@ -3,7 +3,7 @@
 //   1. High-priority Routine Alarm FCM pushes for ALL platforms (on Android,
 //      RoutineAlarmMessagingService intercepts `routine_alarm` to wake aggressive OEMs
 //      like Tecno HiOS & launch the full-screen ringing AlarmActivity, deduped against local AlarmManager)
-//   2. Hourly Habit Inactivity FCM pushes (when user has incomplete habits & hasn't visited app for >= 1 hour)
+//   2. 4-Hour Habit Inactivity FCM pushes (when user has incomplete habits & hasn't visited app for >= 4 hours)
 //
 // Invoked every minute via pg_cron + pg_net with Vault secret header `x-cron-secret`.
 
@@ -176,8 +176,8 @@ Deno.serve(async (req: Request) => {
       const sample = row.sample_habit_name;
       const bodyText =
         rem === 1 && sample
-          ? `You haven't visited Go Routine in an hour — "${sample}" is still waiting today!`
-          : `You haven't visited Go Routine in an hour — ${rem} habits still waiting today!`;
+          ? `You haven't visited Go Routine in 4 hours — "${sample}" is still waiting today!`
+          : `You haven't visited Go Routine in 4 hours — ${rem} habits still waiting today!`;
 
       messages.push({
         to: row.expo_push_token,
@@ -186,7 +186,7 @@ Deno.serve(async (req: Request) => {
         sound: 'default',
         priority: 'high',
         channelId: HABIT_CHANNEL_ID,
-        ttl: 3300,
+        ttl: 14100,
         data: {
           type: 'habit_nudge',
           remainingHabits: rem,

@@ -22,7 +22,7 @@ interface Props {
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
   menuOpen: boolean;
-  onMenuOpen: () => void;
+  onMenuOpen: (id: string) => void;
   onMenuClose: () => void;
 }
 
@@ -61,7 +61,7 @@ interface DotProps {
   onPress?: () => void;
 }
 
-function TodayDot({ isDone, isToday, isFuture, color, borderColor, size, onPress }: DotProps) {
+const TodayDot = React.memo(function TodayDot({ isDone, isToday, isFuture, color, borderColor, size, onPress }: DotProps) {
   const checkScale = useRef(new Animated.Value(isDone ? 1 : 0)).current;
   const dotScale   = useRef(new Animated.Value(1)).current;
   const prevDone   = useRef(isDone);
@@ -109,11 +109,11 @@ function TodayDot({ isDone, isToday, isFuture, color, borderColor, size, onPress
       </Animated.View>
     </TouchableOpacity>
   );
-}
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckIn, onEdit, onDelete, menuOpen, onMenuOpen, onMenuClose }: Props) {
+const CheckInHabitRow = React.memo(function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckIn, onEdit, onDelete, menuOpen, onMenuOpen, onMenuClose }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -121,6 +121,7 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
   const history   = checkIn.completionHistory;
   const streak    = getStreak(history, todayStr);
   const todayDone = checkIn.todayCount >= checkIn.targetCount;
+  const todayEndMs = new Date(todayStr + 'T23:59:59').getTime();
 
   // Animations
   const btnScale    = useRef(new Animated.Value(1)).current;
@@ -161,12 +162,10 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
   }
 
   function handleEdit() {
-    onMenuClose();
     onEdit(checkIn.id);
   }
 
   function requestDelete() {
-    onMenuClose();
     setShowDeleteModal(true);
   }
 
@@ -242,7 +241,7 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
 
           {/* ⋮ menu button */}
           <TouchableOpacity
-            onPress={onMenuOpen}
+            onPress={() => onMenuOpen(checkIn.id)}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             style={{ padding: 4 }}
           >
@@ -255,7 +254,7 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
           {weekDates.map((date, i) => {
             const ds       = toDateStr(date);
             const isToday  = ds === todayStr;
-            const isFuture = date > new Date(todayStr + 'T23:59:59');
+            const isFuture = date.getTime() > todayEndMs;
             const isDone   = isToday ? todayDone : history.includes(ds);
 
             return (
@@ -314,7 +313,9 @@ export default function CheckInHabitRow({ checkIn, weekDates, todayStr, onCheckI
       </View>
     </>
   );
-}
+});
+
+export default CheckInHabitRow;
 
 const styles = StyleSheet.create({
   /* ── Habit row card ── */

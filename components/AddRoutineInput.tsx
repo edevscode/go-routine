@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -69,7 +70,12 @@ function derivePeriod(t: RoutineTime): RoutinePeriod {
   return 'night';
 }
 
-export default function AddRoutineInput({ visible, onClose, onAdd, editId, initialValues, onSave }: Props) {
+export default function AddRoutineInput(props: Props) {
+  if (!props.visible) return null;
+  return <AddRoutineInputContent {...props} />;
+}
+
+function AddRoutineInputContent({ onClose, onAdd, editId, initialValues, onSave }: Props) {
   const { colors } = useColorScheme();
   const { height: screenH, s } = useScale();
   const isEdit = !!editId;
@@ -78,46 +84,42 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
   const slideY          = useRef(new Animated.Value(sheetH)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
-  const [text, setText]                     = useState('');
-  const [alarmTime, setAlarmTime]           = useState<RoutineTime>(roundToNextHour());
-  const [alarmEnabled, setAlarmEnabled]     = useState(true);
-  const [showPicker, setShowPicker]         = useState(false);
-  const [recurrenceType, setRecurrenceType] = useState<'daily' | 'custom'>('daily');
-  const [selectedDays, setSelectedDays]     = useState<number[]>([]);
+  const [text, setText] = useState(() => (isEdit && initialValues ? initialValues.text : ''));
+  const [alarmTime, setAlarmTime] = useState<RoutineTime>(() =>
+    isEdit && initialValues?.startTime ? initialValues.startTime : roundToNextHour(),
+  );
+  const [alarmEnabled, setAlarmEnabled] = useState(() =>
+    isEdit && initialValues ? initialValues.alarmEnabled !== false : true,
+  );
+  const [showPicker, setShowPicker] = useState(false);
+  const [recurrenceType, setRecurrenceType] = useState<'daily' | 'custom'>(() =>
+    isEdit && initialValues?.recurrenceDays && initialValues.recurrenceDays.length > 0 ? 'custom' : 'daily',
+  );
+  const [selectedDays, setSelectedDays] = useState<number[]>(() =>
+    isEdit && initialValues?.recurrenceDays ? initialValues.recurrenceDays : [],
+  );
   const inputRef = useRef<TextInput>(null);
 
   useEffect(() => {
-    if (visible) {
-      if (isEdit && initialValues) {
-        setText(initialValues.text);
-        setAlarmTime(initialValues.startTime ?? roundToNextHour());
-        setAlarmEnabled(initialValues.alarmEnabled !== false);
-        if (initialValues.recurrenceDays && initialValues.recurrenceDays.length > 0) {
-          setRecurrenceType('custom');
-          setSelectedDays(initialValues.recurrenceDays);
-        } else {
-          setRecurrenceType('daily');
-          setSelectedDays([]);
-        }
-      } else {
-        setText('');
-        setAlarmTime(roundToNextHour());
-        setAlarmEnabled(true);
-        setRecurrenceType('daily');
-        setSelectedDays([]);
-      }
-      slideY.setValue(sheetH);
-      Animated.parallel([
-        Animated.spring(slideY, { toValue: 0, useNativeDriver: true, tension: 65, friction: 11 }),
-        Animated.timing(backdropOpacity, { toValue: 1, duration: 220, useNativeDriver: true }),
-      ]).start(() => inputRef.current?.focus());
-    } else {
-      Animated.parallel([
-        Animated.timing(slideY, { toValue: sheetH, duration: 260, useNativeDriver: true }),
-        Animated.timing(backdropOpacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-      ]).start();
-    }
-  }, [visible, editId]); // eslint-disable-line react-hooks/exhaustive-deps
+    Animated.parallel([
+      Animated.timing(slideY, {
+        toValue: 0,
+        duration: 170,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(backdropOpacity, {
+        toValue: 1,
+        duration: 150,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    const focusTimer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 110);
+    return () => clearTimeout(focusTimer);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleDay(idx: number) {
     setSelectedDays((prev) =>
@@ -158,7 +160,7 @@ export default function AddRoutineInput({ visible, onClose, onAdd, editId, initi
   const canSubmit = text.trim().length > 0 && (recurrenceType === 'daily' || selectedDays.length > 0);
 
   return (
-    <Modal visible={visible} transparent animationType="none" statusBarTranslucent onRequestClose={handleClose}>
+    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={handleClose}>
       <KeyboardAvoidingView style={styles.kvWrapper} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />

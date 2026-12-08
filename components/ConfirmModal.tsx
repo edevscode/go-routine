@@ -15,11 +15,14 @@ interface Props {
   onConfirm: () => void;
 }
 
-// Shared confirmation dialog for every destructive/important action in the
-// app (delete routine, delete habit, log out, ...) so they all look and
-// behave identically instead of each screen rolling its own modal.
-export default function ConfirmModal({
-  visible,
+// Early-return wrapper avoids keeping dozens of hidden native Android <Modal>
+// views mounted inside every routine & habit list row.
+export default function ConfirmModal(props: Props) {
+  if (!props.visible) return null;
+  return <ConfirmModalContent {...props} />;
+}
+
+function ConfirmModalContent({
   title,
   description,
   confirmLabel = 'Delete',
@@ -32,7 +35,7 @@ export default function ConfirmModal({
   const { s } = useScale();
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
+    <Modal visible transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
       <View style={styles.overlay}>
         <TouchableWithoutFeedback onPress={onCancel}>
           <View style={StyleSheet.absoluteFill} />

@@ -22,7 +22,7 @@ interface Props {
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
   menuOpen: boolean;
-  onMenuOpen: () => void;
+  onMenuOpen: (id: string) => void;
   onMenuClose: () => void;
 }
 
@@ -32,7 +32,7 @@ function fmtHM(h: number, m: number): string {
 }
 function fmtAmPm(h: number): string { return h < 12 ? 'AM' : 'PM'; }
 
-export default function TimelineItem({
+const TimelineItem = React.memo(function TimelineItem({
   routine,
   isFirst,
   isLast,
@@ -159,7 +159,7 @@ export default function TimelineItem({
 
             {/* ⋮ menu button */}
             <TouchableOpacity
-              onPress={onMenuOpen}
+              onPress={() => onMenuOpen(routine.id)}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.menuBtn}
             >
@@ -195,7 +195,9 @@ export default function TimelineItem({
       </Animated.View>
     </>
   );
-}
+});
+
+export default TimelineItem;
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row' },

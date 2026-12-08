@@ -33,9 +33,44 @@ const CACHE_VERSION = 2;
 export const CACHE_STALE_TTL_MS = 5 * 60 * 1000;            // 5 min: revalidate in background
 const CACHE_HARD_EXPIRE_MS      = 30 * 24 * 60 * 60 * 1000; // 30 days: always paint instantly, revalidate silently
 
-// In-memory hot cache + in-flight request deduplication (enables instant prefetch handoff)
+// In-memory hot cache + in-flight request deduplication + debounced disk writes
 const memoryCache = new Map<string, { snapshot: HomeDataSnapshot; stale: boolean }>();
 const inFlightFetches = new Map<string, Promise<HomeDataSnapshot>>();
+const DISK_WRITE_DEBOUNCE_MS = 450;
+const pendingDiskTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function persistSnapshotNow(userId: string): void {
+  const mem = memoryCache.get(userId);
+  if (!mem) return;
+  const payload: StoredHomeCache = {
+    version: CACHE_VERSION,
+    savedAt: mem.snapshot.fetchedAt,
+    savedDate: mem.snapshot.savedDate,
+    stale: mem.stale,
+    routines: mem.snapshot.routines.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+    checkIns: mem.snapshot.checkIns.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
+    profile: mem.snapshot.profile,
+  };
+  AsyncStorage.setItem(cacheKey(userId), JSON.stringify(payload)).catch(() => {});
+}
+
+/** Flushes any debounced disk cache writes immediately (e.g. before app goes to background). */
+export function flushHomeCache(userId?: string): void {
+  if (userId) {
+    const timer = pendingDiskTimers.get(userId);
+    if (timer) {
+      clearTimeout(timer);
+      pendingDiskTimers.delete(userId);
+      persistSnapshotNow(userId);
+    }
+    return;
+  }
+  for (const [uid, timer] of pendingDiskTimers.entries()) {
+    clearTimeout(timer);
+    pendingDiskTimers.delete(uid);
+    persistSnapshotNow(uid);
+  }
+}
 
 function cacheKey(userId: string): string {
   return `@go_routine_home_cache_v${CACHE_VERSION}_${userId}`;
@@ -229,11 +264,11 @@ export function writeHomeCache(
   routines: Routine[],
   checkIns: CheckIn[],
   profile: CachedProfile,
-  opts?: { fetchedAt?: number; stale?: boolean },
+  opts?: { fetchedAt?: number; stale?: boolean; immediate?: boolean },
 ): void {
   const now = opts?.fetchedAt ?? Date.now();
   const today = toLocalDateStr();
-  const stale = opts?.stale ?? false;
+  const stale = opts?.stale ?? memoryCache.get(userId)?.stale ?? false;
 
   const snapshot: HomeDataSnapshot = {
     routines,
@@ -244,16 +279,23 @@ export function writeHomeCache(
   };
   memoryCache.set(userId, { snapshot, stale });
 
-  const payload: StoredHomeCache = {
-    version: CACHE_VERSION,
-    savedAt: now,
-    savedDate: today,
-    stale,
-    routines: routines.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
-    checkIns: checkIns.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
-    profile,
-  };
-  AsyncStorage.setItem(cacheKey(userId), JSON.stringify(payload)).catch(() => {});
+  const existingTimer = pendingDiskTimers.get(userId);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    pendingDiskTimers.delete(userId);
+  }
+
+  if (opts?.immediate) {
+    persistSnapshotNow(userId);
+    return;
+  }
+
+  // Debounce JSON.stringify + SQLite AsyncStorage write so rapid taps stay 60fps
+  const timer = setTimeout(() => {
+    pendingDiskTimers.delete(userId);
+    persistSnapshotNow(userId);
+  }, DISK_WRITE_DEBOUNCE_MS);
+  pendingDiskTimers.set(userId, timer);
 }
 
 /**
@@ -261,9 +303,16 @@ export function writeHomeCache(
  * while forcing a fresh Supabase revalidation on next read/foreground/focus.
  */
 export async function invalidateHomeCache(userId: string): Promise<void> {
+  const existingTimer = pendingDiskTimers.get(userId);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    pendingDiskTimers.delete(userId);
+  }
   const mem = memoryCache.get(userId);
   if (mem) {
     memoryCache.set(userId, { snapshot: mem.snapshot, stale: true });
+    persistSnapshotNow(userId);
+    return;
   }
   try {
     const raw = await AsyncStorage.getItem(cacheKey(userId));
@@ -278,6 +327,11 @@ export async function invalidateHomeCache(userId: string): Promise<void> {
 
 /** Hard-clears all cached data for a user (used on logout / account switch). */
 export async function clearHomeCache(userId: string): Promise<void> {
+  const existingTimer = pendingDiskTimers.get(userId);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    pendingDiskTimers.delete(userId);
+  }
   memoryCache.delete(userId);
   inFlightFetches.delete(userId);
   await AsyncStorage.removeItem(cacheKey(userId)).catch(() => {});

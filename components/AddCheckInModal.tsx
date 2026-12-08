@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -37,40 +37,33 @@ interface Props {
   onSave?: (id: string, name: string, description: string, icon: string, color: string, bgColor: string, targetCount: number, recurrenceDays?: number[]) => void;
 }
 
-export default function AddCheckInModal({ visible, onClose, onAdd, editId, initialValues, onSave }: Props) {
+export default function AddCheckInModal(props: Props) {
+  if (!props.visible) return null;
+  return <AddCheckInModalContent {...props} />;
+}
+
+function AddCheckInModalContent({ onClose, onAdd, editId, initialValues, onSave }: Props) {
   const { colors } = useColorScheme();
   const { s } = useScale();
   const isEdit = !!editId;
 
-  const [name, setName]                     = useState('');
-  const [description, setDesc]              = useState('');
-  const [targetCount, setTarget]            = useState(1);
-  const [presetIdx, setPresetIdx]           = useState(0);
-  const [error, setError]                   = useState('');
-  const [recurrenceType, setRecurrenceType] = useState<'daily' | 'custom'>('daily');
-  const [selectedDays, setSelectedDays]     = useState<number[]>([]);
-
-  useEffect(() => {
-    if (!visible) return;
+  const [name, setName] = useState(() => (isEdit && initialValues ? initialValues.name : ''));
+  const [description, setDesc] = useState(() => (isEdit && initialValues ? initialValues.description : ''));
+  const [targetCount, setTarget] = useState(() => (isEdit && initialValues ? initialValues.targetCount : 1));
+  const [presetIdx, setPresetIdx] = useState(() => {
     if (isEdit && initialValues) {
-      setName(initialValues.name);
-      setDesc(initialValues.description);
-      setTarget(initialValues.targetCount);
       const idx = CHECKIN_PRESETS.findIndex((p) => p.icon === initialValues.icon);
-      setPresetIdx(idx >= 0 ? idx : 0);
-      if (initialValues.recurrenceDays && initialValues.recurrenceDays.length > 0) {
-        setRecurrenceType('custom');
-        setSelectedDays(initialValues.recurrenceDays);
-      } else {
-        setRecurrenceType('daily');
-        setSelectedDays([]);
-      }
-    } else {
-      setName(''); setDesc(''); setTarget(1); setPresetIdx(0);
-      setRecurrenceType('daily'); setSelectedDays([]);
+      return idx >= 0 ? idx : 0;
     }
-    setError('');
-  }, [visible, editId]); // eslint-disable-line react-hooks/exhaustive-deps
+    return 0;
+  });
+  const [error, setError] = useState('');
+  const [recurrenceType, setRecurrenceType] = useState<'daily' | 'custom'>(() =>
+    isEdit && initialValues?.recurrenceDays && initialValues.recurrenceDays.length > 0 ? 'custom' : 'daily',
+  );
+  const [selectedDays, setSelectedDays] = useState<number[]>(() =>
+    isEdit && initialValues?.recurrenceDays ? initialValues.recurrenceDays : [],
+  );
 
   const preset = CHECKIN_PRESETS[presetIdx];
 
@@ -99,7 +92,7 @@ export default function AddCheckInModal({ visible, onClose, onAdd, editId, initi
   const canSubmit = name.trim().length > 0 && (recurrenceType === 'daily' || selectedDays.length > 0);
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.root, { backgroundColor: colors.background }]}>
 

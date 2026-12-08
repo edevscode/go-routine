@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,6 +30,7 @@ import { type CheckIn } from '../types/checkin';
 import {
   type CachedProfile,
   fetchHomeData,
+  flushHomeCache,
   getMemoryHomeCache,
   invalidateHomeCache,
   readHomeCache,
@@ -102,6 +103,19 @@ function isMissingOptionalCol(err: { message?: string } | null): boolean {
   return msg.includes('recurrence_days') || msg.includes('alarm_enabled');
 }
 
+function isMissingProfileFk(err: { code?: string; message?: string } | null): boolean {
+  const msg = (err?.message ?? '').toLowerCase();
+  return err?.code === '23503' || msg.includes('foreign key') || msg.includes('profiles');
+}
+
+function generateUuid(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 export default function HomeScreen({
   userId,
   onLogout,
@@ -150,7 +164,21 @@ export default function HomeScreen({
   routinesRef.current = routines;
   const checkInsRef = useRef<CheckIn[]>([]);
   checkInsRef.current = checkIns;
-  const inFlightCheckInsRef = useRef<Set<string>>(new Set());
+  // Serializes background DB mutations per item ID so rapid taps & add->edit/log
+  // always execute in strict order while UI stays 100% instant (0 ms).
+  const itemWriteQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const enqueueItemOp = useCallback((itemId: string, op: () => Promise<void>) => {
+    const prev = itemWriteQueuesRef.current.get(itemId) ?? Promise.resolve();
+    const next = prev.catch(() => {}).then(op);
+    itemWriteQueuesRef.current.set(itemId, next);
+    next.finally(() => {
+      if (itemWriteQueuesRef.current.get(itemId) === next) {
+        itemWriteQueuesRef.current.delete(itemId);
+      }
+    });
+  }, []);
+  const handleOpenMenu  = useCallback((id: string) => setOpenMenuId(id), []);
+  const handleCloseMenu = useCallback(() => setOpenMenuId(null), []);
   const lastLoadedDateRef = useRef<string>(
     initialCacheRef.current?.snapshot.savedDate ?? toDateStr(new Date()),
   );
@@ -170,12 +198,11 @@ export default function HomeScreen({
     }
   }, [showCheckInModal, editingCheckIn, mountedCheckInModal]);
 
-  // Keep local TTL cache in sync after any user mutation (preserves last server fetch timestamp)
+  // Keep local TTL cache in sync after any user mutation (preserves server fetch time & stale flag)
   useEffect(() => {
     if (!cacheHydratedRef.current) return;
     writeHomeCache(userId, routines, checkIns, profile, {
       fetchedAt: lastFetchedAtRef.current || Date.now(),
-      stale: false,
     });
   }, [userId, routines, checkIns, profile]);
 
@@ -391,6 +418,7 @@ export default function HomeScreen({
           })
           .catch(() => {});
       } else {
+        flushHomeCache(userId);
         scheduleLocalHabitNudgesOnBackground(checkInsRef.current).catch(() => {});
       }
     });
@@ -400,54 +428,21 @@ export default function HomeScreen({
   // ─── data helpers ────────────────────────────────────────────────────────────
 
   const addRoutine = useCallback(
-    async (
+    (
       text: string,
       period?: RoutinePeriod,
       startTime?: RoutineTime,
       recurrenceDays?: number[],
       alarmEnabled = true,
     ) => {
-      await ensureUserProfile(userId);
-
-      const baseRow = {
-        user_id:    userId,
-        name:       text,
-        period_id:  period ?? null,
-        start_time: startTime ? fmtTime(startTime) : null,
-        sort_order: routinesRef.current.length,
-      };
-
-      let res = await supabase
-        .from('routines')
-        .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null, alarm_enabled: alarmEnabled })
-        .select('id, created_at')
-        .single();
-
-      if (res.error && isMissingOptionalCol(res.error)) {
-        res = await supabase
-          .from('routines')
-          .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null })
-          .select('id, created_at')
-          .single();
-        if (res.error && isMissingOptionalCol(res.error)) {
-          res = await supabase
-            .from('routines')
-            .insert(baseRow)
-            .select('id, created_at')
-            .single();
-        }
-      }
-
-      if (res.error || !res.data) {
-        Alert.alert('Could not add routine', res.error?.message ?? 'Please check your connection and try again.');
-        return;
-      }
-
-      const r: Routine = {
-        id: res.data.id as string,
+      const id = generateUuid();
+      const now = new Date();
+      const sortOrder = routinesRef.current.length;
+      const newRoutine: Routine = {
+        id,
         text,
         completed: false,
-        createdAt: new Date(res.data.created_at as string),
+        createdAt: now,
         period,
         startTime,
         recurrenceDays,
@@ -455,75 +450,127 @@ export default function HomeScreen({
         completionHistory: [],
       };
 
-      setRoutines((prev) => [r, ...prev]);
+      // 1. Instant 0 ms optimistic paint
+      routinesRef.current = [newRoutine, ...routinesRef.current];
+      setRoutines((prev) => [newRoutine, ...prev]);
 
-      if (alarmEnabled) {
-        scheduleRoutineNotifications(r)
+      // 2. Arm native alarm right away in background
+      if (alarmEnabled && startTime) {
+        scheduleRoutineNotifications(newRoutine)
           .then(({ startNotifIds }) => {
             setRoutines((prev) =>
-              prev.map((item) => (item.id === r.id ? { ...item, startNotifIds } : item)),
+              prev.map((item) => (item.id === id ? { ...item, startNotifIds } : item)),
             );
           })
           .catch(() => {});
       }
+
+      // 3. Persist to Supabase in background (serialized per item ID)
+      enqueueItemOp(id, async () => {
+        const baseRow = {
+          id,
+          user_id:    userId,
+          name:       text,
+          period_id:  period ?? null,
+          start_time: startTime ? fmtTime(startTime) : null,
+          sort_order: sortOrder,
+        };
+
+        const runInsert = async () => {
+          let res = await supabase
+            .from('routines')
+            .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null, alarm_enabled: alarmEnabled });
+          if (res.error && isMissingOptionalCol(res.error)) {
+            res = await supabase
+              .from('routines')
+              .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null });
+            if (res.error && isMissingOptionalCol(res.error)) {
+              res = await supabase.from('routines').insert(baseRow);
+            }
+          }
+          return res;
+        };
+
+        let res = await runInsert();
+        if (res.error && isMissingProfileFk(res.error)) {
+          await ensureUserProfile(userId);
+          res = await runInsert();
+        }
+
+        if (res.error) {
+          Alert.alert('Could not add routine', res.error.message ?? 'Please check your connection and try again.');
+          setRoutines((prev) => prev.filter((item) => item.id !== id));
+          cancelRoutineNotifications(newRoutine).catch(() => {});
+          invalidateHomeCache(userId).catch(() => {});
+        }
+      });
     },
-    [userId],
+    [userId, enqueueItemOp],
   );
 
-  const toggleRoutine = useCallback(async (id: string) => {
+  const toggleRoutine = useCallback((id: string) => {
     const today = toDateStr(new Date());
     const routine = routinesRef.current.find((r) => r.id === id);
     if (!routine) return;
     const wasCompleted = routine.completed;
 
-    // Optimistic update
-    setRoutines((prev) =>
-      prev.map((r) => {
-        if (r.id !== id) return r;
-        const history = r.completionHistory ?? [];
-        const newHistory = wasCompleted
-          ? history.filter((d) => d !== today)
-          : [...history.filter((d) => d !== today), today];
-        return { ...r, completed: !wasCompleted, completionHistory: newHistory };
-      }),
-    );
+    // 1. Instant 0 ms optimistic update (sync ref immediately so rapid taps stay exact)
+    const nextList = routinesRef.current.map((r) => {
+      if (r.id !== id) return r;
+      const history = r.completionHistory ?? [];
+      const newHistory = wasCompleted
+        ? history.filter((d) => d !== today)
+        : [...history.filter((d) => d !== today), today];
+      return { ...r, completed: !wasCompleted, completionHistory: newHistory };
+    });
+    routinesRef.current = nextList;
+    setRoutines(nextList);
 
-    // Sync to DB
-    if (wasCompleted) {
-      const { error } = await supabase.from('routine_completions')
-        .delete()
-        .eq('routine_id', id)
-        .eq('completed_date', today);
-      if (error) invalidateHomeCache(userId).catch(() => {});
-    } else {
-      const { error } = await supabase.from('routine_completions').upsert(
-        { routine_id: id, user_id: userId, completed_date: today },
-        { onConflict: 'routine_id,completed_date' },
-      );
-      if (error) invalidateHomeCache(userId).catch(() => {});
+    if (!wasCompleted) {
       Notifications.cancelScheduledNotificationAsync(routineSnoozeId(id)).catch(() => {});
       dismissPresentedNotificationsForRoutine(id).catch(() => {});
     }
-  }, [userId]);
 
-  const deleteRoutine = useCallback(async (id: string) => {
+    // 2. Sync to DB in strict per-routine order (never blocks UI or races out-of-order)
+    enqueueItemOp(id, async () => {
+      if (wasCompleted) {
+        const { error } = await supabase.from('routine_completions')
+          .delete()
+          .eq('routine_id', id)
+          .eq('completed_date', today);
+        if (error) invalidateHomeCache(userId).catch(() => {});
+      } else {
+        const { error } = await supabase.from('routine_completions').upsert(
+          { routine_id: id, user_id: userId, completed_date: today },
+          { onConflict: 'routine_id,completed_date' },
+        );
+        if (error) invalidateHomeCache(userId).catch(() => {});
+      }
+    });
+  }, [userId, enqueueItemOp]);
+
+  const deleteRoutine = useCallback((id: string) => {
     const target = routinesRef.current.find((r) => r.id === id);
+    routinesRef.current = routinesRef.current.filter((r) => r.id !== id);
     setRoutines((prev) => prev.filter((r) => r.id !== id));
     cancelRoutineNotifications(target ?? id).catch(() => {});
-    const { error } = await supabase.from('routines').update({ is_active: false }).eq('id', id);
-    if (error) {
-      Alert.alert('Could not delete routine', error.message);
-      if (target) setRoutines((prev) => [target, ...prev]);
-      invalidateHomeCache(userId).catch(() => {});
-    }
-  }, [userId]);
+
+    enqueueItemOp(id, async () => {
+      const { error } = await supabase.from('routines').update({ is_active: false }).eq('id', id);
+      if (error) {
+        Alert.alert('Could not delete routine', error.message);
+        if (target) setRoutines((prev) => [target, ...prev]);
+        invalidateHomeCache(userId).catch(() => {});
+      }
+    });
+  }, [userId, enqueueItemOp]);
 
   const editRoutine = useCallback((id: string) => {
     const r = routinesRef.current.find((x) => x.id === id);
     if (r) setEditingRoutine(r);
   }, []);
 
-  const updateRoutine = useCallback(async (
+  const updateRoutine = useCallback((
     id: string,
     text: string,
     period: RoutinePeriod,
@@ -533,40 +580,15 @@ export default function HomeScreen({
   ) => {
     const existing = routinesRef.current.find((r) => r.id === id);
 
-    // Update UI & close modal immediately
-    setRoutines((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, text, period, startTime, recurrenceDays, alarmEnabled } : r)),
+    // 1. Update UI & close modal immediately (0 ms)
+    const nextList = routinesRef.current.map((r) =>
+      r.id === id ? { ...r, text, period, startTime, recurrenceDays, alarmEnabled } : r,
     );
+    routinesRef.current = nextList;
+    setRoutines(nextList);
     setEditingRoutine(null);
 
-    const basePatch = { name: text, period_id: period, start_time: fmtTime(startTime) };
-    let { error } = await supabase
-      .from('routines')
-      .update({ ...basePatch, recurrence_days: recurrenceDays ?? null, alarm_enabled: alarmEnabled })
-      .eq('id', id);
-
-    if (error && isMissingOptionalCol(error)) {
-      const mid = await supabase
-        .from('routines')
-        .update({ ...basePatch, recurrence_days: recurrenceDays ?? null })
-        .eq('id', id);
-      error = mid.error;
-      if (error && isMissingOptionalCol(error)) {
-        const retry = await supabase.from('routines').update(basePatch).eq('id', id);
-        error = retry.error;
-      }
-    }
-
-    if (error) {
-      Alert.alert('Could not update routine', error.message);
-      if (existing) {
-        setRoutines((prev) => prev.map((r) => (r.id === id ? existing : r)));
-      }
-      invalidateHomeCache(userId).catch(() => {});
-      return;
-    }
-
-    // Arm or cancel the native full-screen alarm based on alarmEnabled
+    // 2. Arm or cancel native alarm in background
     if (alarmEnabled) {
       scheduleRoutineNotifications({
         id,
@@ -590,135 +612,200 @@ export default function HomeScreen({
         prev.map((r) => (r.id === id ? { ...r, startNotifIds: [] } : r)),
       );
     }
-  }, [userId]);
+
+    // 3. Persist patch in background
+    enqueueItemOp(id, async () => {
+      const basePatch = { name: text, period_id: period, start_time: fmtTime(startTime) };
+      let { error } = await supabase
+        .from('routines')
+        .update({ ...basePatch, recurrence_days: recurrenceDays ?? null, alarm_enabled: alarmEnabled })
+        .eq('id', id);
+
+      if (error && isMissingOptionalCol(error)) {
+        const mid = await supabase
+          .from('routines')
+          .update({ ...basePatch, recurrence_days: recurrenceDays ?? null })
+          .eq('id', id);
+        error = mid.error;
+        if (error && isMissingOptionalCol(error)) {
+          const retry = await supabase.from('routines').update(basePatch).eq('id', id);
+          error = retry.error;
+        }
+      }
+
+      if (error) {
+        Alert.alert('Could not update routine', error.message);
+        if (existing) {
+          setRoutines((prev) => prev.map((r) => (r.id === id ? existing : r)));
+        }
+        invalidateHomeCache(userId).catch(() => {});
+      }
+    });
+  }, [userId, enqueueItemOp]);
 
   // ─── check-in helpers ────────────────────────────────────────────────────────
 
-  const logCheckIn = useCallback(async (id: string) => {
-    if (inFlightCheckInsRef.current.has(id)) return;
+  const logCheckIn = useCallback((id: string) => {
     const ci = checkInsRef.current.find((c) => c.id === id);
     if (!ci || ci.todayCount >= ci.targetCount) return;
 
-    inFlightCheckInsRef.current.add(id);
     const today     = toDateStr(new Date());
     const newCount  = ci.todayCount + 1;
     const hitTarget = newCount >= ci.targetCount;
 
-    setCheckIns((prev) =>
-      prev.map((c) => {
-        if (c.id !== id) return c;
-        const history = hitTarget && !c.completionHistory.includes(today)
-          ? [...c.completionHistory, today]
-          : c.completionHistory;
-        return { ...c, todayCount: newCount, completionHistory: history };
-      }),
-    );
+    // 1. Instant 0 ms optimistic increment — zero network lockout on consecutive taps!
+    const nextList = checkInsRef.current.map((c) => {
+      if (c.id !== id) return c;
+      const history = hitTarget && !c.completionHistory.includes(today)
+        ? [...c.completionHistory, today]
+        : c.completionHistory;
+      return { ...c, todayCount: newCount, completionHistory: history };
+    });
+    checkInsRef.current = nextList;
+    setCheckIns(nextList);
 
-    try {
+    // 2. Persist log in background via per-habit serial queue
+    enqueueItemOp(id, async () => {
       const { error } = await supabase.from('check_in_logs').insert({
         check_in_id: id, user_id: userId, logged_date: today,
       });
       if (error) {
         Alert.alert('Could not save check-in', error.message);
-        // Roll back optimistic increment on DB failure
         setCheckIns((prev) =>
-          prev.map((c) => (c.id === id ? ci : c)),
+          prev.map((c) => {
+            if (c.id !== id) return c;
+            const rolledCount = Math.max(0, c.todayCount - 1);
+            const rolledHistory =
+              rolledCount < c.targetCount
+                ? c.completionHistory.filter((d) => d !== today)
+                : c.completionHistory;
+            return { ...c, todayCount: rolledCount, completionHistory: rolledHistory };
+          }),
         );
         invalidateHomeCache(userId).catch(() => {});
       }
-    } finally {
-      inFlightCheckInsRef.current.delete(id);
-    }
-  }, [userId]);
+    });
+  }, [userId, enqueueItemOp]);
 
-  const addCheckIn = useCallback(async (
+  const addCheckIn = useCallback((
     name: string, description: string,
     icon: string, color: string, bgColor: string,
     targetCount: number, recurrenceDays?: number[],
   ) => {
-    await ensureUserProfile(userId);
-
-    const baseRow = {
-      user_id: userId, name, description, icon,
-      color, bg_color: bgColor, target_count: targetCount,
-      sort_order: checkInsRef.current.length,
-    };
-
-    let res = await supabase
-      .from('check_ins')
-      .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null })
-      .select('id, created_at')
-      .single();
-
-    if (res.error && isMissingOptionalCol(res.error)) {
-      res = await supabase
-        .from('check_ins')
-        .insert(baseRow)
-        .select('id, created_at')
-        .single();
-    }
-
-    if (res.error || !res.data) {
-      Alert.alert('Could not add habit', res.error?.message ?? 'Please try again.');
-      return;
-    }
-
-    setCheckIns((prev) => [...prev, {
-      id: res.data!.id as string, name, description, icon, color, bgColor,
-      targetCount, xpPerLog: 25, todayCount: 0,
+    const id = generateUuid();
+    const sortOrder = checkInsRef.current.length;
+    const newCheckIn: CheckIn = {
+      id,
+      name,
+      description,
+      icon,
+      color,
+      bgColor,
+      targetCount,
+      xpPerLog: 25,
+      todayCount: 0,
       recurrenceDays,
       completionHistory: [],
-      createdAt: new Date(res.data!.created_at as string),
-    }]);
-  }, [userId]);
+      createdAt: new Date(),
+    };
 
-  const deleteCheckIn = useCallback(async (id: string) => {
+    // 1. Instant 0 ms optimistic paint
+    checkInsRef.current = [...checkInsRef.current, newCheckIn];
+    setCheckIns((prev) => [...prev, newCheckIn]);
+
+    // 2. Persist to Supabase in background (serialized per habit ID so immediate check-ins work!)
+    enqueueItemOp(id, async () => {
+      const baseRow = {
+        id,
+        user_id: userId,
+        name,
+        description,
+        icon,
+        color,
+        bg_color: bgColor,
+        target_count: targetCount,
+        sort_order: sortOrder,
+      };
+
+      const runInsert = async () => {
+        let res = await supabase
+          .from('check_ins')
+          .insert({ ...baseRow, recurrence_days: recurrenceDays ?? null });
+        if (res.error && isMissingOptionalCol(res.error)) {
+          res = await supabase.from('check_ins').insert(baseRow);
+        }
+        return res;
+      };
+
+      let res = await runInsert();
+      if (res.error && isMissingProfileFk(res.error)) {
+        await ensureUserProfile(userId);
+        res = await runInsert();
+      }
+
+      if (res.error) {
+        Alert.alert('Could not add habit', res.error.message ?? 'Please try again.');
+        setCheckIns((prev) => prev.filter((c) => c.id !== id));
+        invalidateHomeCache(userId).catch(() => {});
+      }
+    });
+  }, [userId, enqueueItemOp]);
+
+  const deleteCheckIn = useCallback((id: string) => {
     const target = checkInsRef.current.find((c) => c.id === id);
+    checkInsRef.current = checkInsRef.current.filter((c) => c.id !== id);
     setCheckIns((prev) => prev.filter((c) => c.id !== id));
-    const { error } = await supabase.from('check_ins').update({ is_active: false }).eq('id', id);
-    if (error) {
-      Alert.alert('Could not delete habit', error.message);
-      if (target) setCheckIns((prev) => [...prev, target]);
-      invalidateHomeCache(userId).catch(() => {});
-    }
-  }, [userId]);
+
+    enqueueItemOp(id, async () => {
+      const { error } = await supabase.from('check_ins').update({ is_active: false }).eq('id', id);
+      if (error) {
+        Alert.alert('Could not delete habit', error.message);
+        if (target) setCheckIns((prev) => [...prev, target]);
+        invalidateHomeCache(userId).catch(() => {});
+      }
+    });
+  }, [userId, enqueueItemOp]);
 
   const editCheckIn = useCallback((id: string) => {
     const ci = checkInsRef.current.find((c) => c.id === id);
     if (ci) setEditingCheckIn(ci);
   }, []);
 
-  const updateCheckIn = useCallback(async (
+  const updateCheckIn = useCallback((
     id: string,
     name: string, description: string,
     icon: string, color: string, bgColor: string,
     targetCount: number, recurrenceDays?: number[],
   ) => {
     const existing = checkInsRef.current.find((c) => c.id === id);
-    setCheckIns((prev) =>
-      prev.map((c) => c.id === id ? { ...c, name, description, icon, color, bgColor, targetCount, recurrenceDays } : c),
+    const nextList = checkInsRef.current.map((c) =>
+      c.id === id ? { ...c, name, description, icon, color, bgColor, targetCount, recurrenceDays } : c,
     );
+    checkInsRef.current = nextList;
+    setCheckIns(nextList);
     setEditingCheckIn(null);
 
-    const basePatch = { name, description, icon, color, bg_color: bgColor, target_count: targetCount };
-    let { error } = await supabase
-      .from('check_ins')
-      .update({ ...basePatch, recurrence_days: recurrenceDays ?? null })
-      .eq('id', id);
+    enqueueItemOp(id, async () => {
+      const basePatch = { name, description, icon, color, bg_color: bgColor, target_count: targetCount };
+      let { error } = await supabase
+        .from('check_ins')
+        .update({ ...basePatch, recurrence_days: recurrenceDays ?? null })
+        .eq('id', id);
 
-    if (error && isMissingOptionalCol(error)) {
-      const retry = await supabase.from('check_ins').update(basePatch).eq('id', id);
-      error = retry.error;
-    }
-
-    if (error) {
-      Alert.alert('Could not update habit', error.message);
-      if (existing) {
-        setCheckIns((prev) => prev.map((c) => (c.id === id ? existing : c)));
+      if (error && isMissingOptionalCol(error)) {
+        const retry = await supabase.from('check_ins').update(basePatch).eq('id', id);
+        error = retry.error;
       }
-      invalidateHomeCache(userId).catch(() => {});
-    }
-  }, [userId]);
+
+      if (error) {
+        Alert.alert('Could not update habit', error.message);
+        if (existing) {
+          setCheckIns((prev) => prev.map((c) => (c.id === id ? existing : c)));
+        }
+        invalidateHomeCache(userId).catch(() => {});
+      }
+    });
+  }, [userId, enqueueItemOp]);
 
   const updateProfile = useCallback(async (displayName: string, avatarUrl?: string) => {
     await ensureUserProfile(userId);
@@ -732,6 +819,45 @@ export default function HomeScreen({
     setProfile((prev) => ({ ...prev, displayName, ...(avatarUrl !== undefined ? { avatarUrl } : {}) }));
   }, [userId]);
 
+  // ─── derived stats & grouping (memoized so unrelated UI state never re-sorts) ──
+
+  const todayRoutines = useMemo(
+    () => routines.filter((r) => isScheduledToday(r.recurrenceDays)),
+    [routines],
+  );
+  const todayCheckIns = useMemo(
+    () => checkIns.filter((ci) => isScheduledToday(ci.recurrenceDays)),
+    [checkIns],
+  );
+  const completedCount = useMemo(
+    () => todayRoutines.filter((r) => r.completed).length,
+    [todayRoutines],
+  );
+  const totalCount = todayRoutines.length;
+  const pct        = totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100);
+  const remaining  = totalCount - completedCount;
+
+  const sections = useMemo(
+    () =>
+      PERIOD_ORDER.map((p) => ({
+        period: p,
+        config: PERIODS.find((c) => c.key === p)!,
+        items: todayRoutines
+          .filter((r) => r.period === p)
+          .sort((a, b) => {
+            if (!a.startTime) return 1;
+            if (!b.startTime) return -1;
+            return (a.startTime.hour * 60 + a.startTime.minute) - (b.startTime.hour * 60 + b.startTime.minute);
+          }),
+      })).filter((s) => s.items.length > 0),
+    [todayRoutines],
+  );
+
+  const ungrouped = useMemo(
+    () => todayRoutines.filter((r) => !r.period),
+    [todayRoutines],
+  );
+
   // ─── loading screen ──────────────────────────────────────────────────────────
 
   if (loading) {
@@ -741,31 +867,6 @@ export default function HomeScreen({
       </View>
     );
   }
-
-  // ─── derived stats (today's scheduled routines only) ────────────────────────
-
-  const todayRoutines  = routines.filter((r) => isScheduledToday(r.recurrenceDays));
-  const todayCheckIns  = checkIns.filter((ci) => isScheduledToday(ci.recurrenceDays));
-  const completedCount = todayRoutines.filter((r) => r.completed).length;
-  const totalCount     = todayRoutines.length;
-  const pct            = totalCount === 0 ? 0 : Math.round((completedCount / totalCount) * 100);
-  const remaining      = totalCount - completedCount;
-
-  // ─── grouping ────────────────────────────────────────────────────────────────
-
-  const sections = PERIOD_ORDER.map((p) => ({
-    period: p,
-    config: PERIODS.find((c) => c.key === p)!,
-    items: todayRoutines
-      .filter((r) => r.period === p)
-      .sort((a, b) => {
-        if (!a.startTime) return 1;
-        if (!b.startTime) return -1;
-        return (a.startTime.hour * 60 + a.startTime.minute) - (b.startTime.hour * 60 + b.startTime.minute);
-      }),
-  })).filter((s) => s.items.length > 0);
-
-  const ungrouped = todayRoutines.filter((r) => !r.period);
 
   // ─── FAB ────────────────────────────────────────────────────────────────────
 
@@ -928,8 +1029,8 @@ export default function HomeScreen({
                       onEdit={editRoutine}
                       onDelete={deleteRoutine}
                       menuOpen={openMenuId === routine.id}
-                      onMenuOpen={() => setOpenMenuId(routine.id)}
-                      onMenuClose={() => setOpenMenuId(null)}
+                      onMenuOpen={handleOpenMenu}
+                      onMenuClose={handleCloseMenu}
                     />
                   ))}
                 </View>
@@ -956,8 +1057,8 @@ export default function HomeScreen({
                       onEdit={editRoutine}
                       onDelete={deleteRoutine}
                       menuOpen={openMenuId === routine.id}
-                      onMenuOpen={() => setOpenMenuId(routine.id)}
-                      onMenuClose={() => setOpenMenuId(null)}
+                      onMenuOpen={handleOpenMenu}
+                      onMenuClose={handleCloseMenu}
                     />
                   ))}
                 </View>

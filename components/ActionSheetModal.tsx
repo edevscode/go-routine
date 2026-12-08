@@ -21,9 +21,14 @@ interface Props {
   onDelete: () => void;
 }
 
-// Modal-based action menu (immune to Android Fabric parent-bounds touch clipping)
-export default function ActionSheetModal({
-  visible,
+// Early-return wrapper prevents mounting dozens of hidden native Android <Modal>
+// views (one per routine/habit row) that otherwise stall Fabric UI reconciliation.
+export default function ActionSheetModal(props: Props) {
+  if (!props.visible) return null;
+  return <ActionSheetModalContent {...props} />;
+}
+
+function ActionSheetModalContent({
   title,
   onClose,
   onEdit,
@@ -35,7 +40,7 @@ export default function ActionSheetModal({
 
   return (
     <Modal
-      visible={visible}
+      visible
       transparent
       animationType="fade"
       statusBarTranslucent
@@ -64,7 +69,9 @@ export default function ActionSheetModal({
             style={[styles.actionRow, { borderBottomColor: colors.border }]}
             onPress={() => {
               onClose();
-              onEdit();
+              // Defer opening the next native Modal by 1 frame so Android Fabric
+              // dismisses this dialog cleanly without double-modal transition lag.
+              requestAnimationFrame(onEdit);
             }}
             activeOpacity={0.7}
           >
@@ -80,7 +87,7 @@ export default function ActionSheetModal({
             style={[styles.actionRow, { borderBottomWidth: 0 }]}
             onPress={() => {
               onClose();
-              onDelete();
+              requestAnimationFrame(onDelete);
             }}
             activeOpacity={0.7}
           >

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -60,9 +60,12 @@ export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, 
   const { s } = useScale();
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
+  const handleOpenMenu  = useCallback((id: string) => setOpenMenuId(id), []);
+  const handleCloseMenu = useCallback(() => setOpenMenuId(null), []);
+
   const todayStr  = toDateStr(new Date());
-  const weekDates = getWeekDates();
-  const weekRange = getWeekRange(weekDates);
+  const weekDates = useMemo(() => getWeekDates(), [todayStr]);
+  const weekRange = useMemo(() => getWeekRange(weekDates), [weekDates]);
 
   // ── Monthly mastery: % of days this month where ≥1 habit was fully completed ─
   const today = new Date();
@@ -190,8 +193,8 @@ export default function HabitsScreen({ checkIns, scrollPadBottom, onLogCheckIn, 
               onEdit={onEditCheckIn}
               onDelete={onDeleteCheckIn}
               menuOpen={openMenuId === ci.id}
-              onMenuOpen={() => setOpenMenuId(ci.id)}
-              onMenuClose={() => setOpenMenuId(null)}
+              onMenuOpen={handleOpenMenu}
+              onMenuClose={handleCloseMenu}
             />
           ))
         )}
